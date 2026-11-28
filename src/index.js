@@ -1,10 +1,12 @@
 import fs from "node:fs/promises";
+import { pathToFileURL } from "node:url";
 import { getUpdates } from "./telegram.js";
 import { loadState, saveState, wasProcessed, markProcessed, rememberMessage } from "./memory.js";
 import { saveTelegramImage } from "./media.js";
 import { appendChatContext, getImageReference, pruneProcessedPending } from "./context.js";
 
-const state = await loadState();
+export async function collectOnce({ timeoutSeconds = 0 } = {}) {
+  const state = await loadState();
 let processedUpdateIds = [];
 try {
   const ledger = JSON.parse(await fs.readFile("data/processed.json", "utf8"));
@@ -13,7 +15,7 @@ try {
   if (error.code !== "ENOENT") throw error;
 }
 const prunedPending = await pruneProcessedPending(process.env.AIFRIEND_CONTEXT_DIR, processedUpdateIds);
-const updates = await getUpdates(state.offset);
+const updates = await getUpdates(state.offset, timeoutSeconds);
 let changed = false;
 
 function postKey(chatId, messageId) {
@@ -140,10 +142,15 @@ if (changed) {
   state.inbox = (state.inbox || []).filter(item => !["private_message", "discussion_message", "discussion_post_link"].includes(item.type));
   await saveState(state);
 }
-console.log(JSON.stringify({
-  received_updates: updates.length,
-  pruned_pending: prunedPending,
-  next_offset: state.offset,
-  known_channels: Object.keys(state.channels).length,
-  queued_events: (state.inbox || []).filter(item => item.status === "pending").length
-}));
+return {
+    received_updates: updates.length,
+    pruned_pending: prunedPending,
+    next_offset: state.offset,
+    known_channels: Object.keys(state.channels).length,
+    queued_events: (state.inbox || []).filter(item => item.status === "pending").length
+  };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  console.log(JSON.stringify(await collectOnce()));
+}

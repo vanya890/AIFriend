@@ -11,7 +11,7 @@ export async function telegram(method, payload = {}) {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(25_000)
+    signal: AbortSignal.timeout(Math.max(25_000, ((Number(payload.timeout) || 0) + 10) * 1000))
   });
   const result = await response.json();
   if (!response.ok || !result.ok) {
@@ -20,10 +20,13 @@ export async function telegram(method, payload = {}) {
   return result.result;
 }
 
-export async function getUpdates(offset) {
+export async function getUpdates(offset, timeoutSeconds = 0) {
+  const timeout = Number.isSafeInteger(timeoutSeconds)
+    ? Math.max(0, Math.min(50, timeoutSeconds))
+    : 0;
   return telegram("getUpdates", {
     offset,
-    timeout: 0,
+    timeout,
     allowed_updates: ["channel_post", "edited_channel_post", "message", "my_chat_member"]
   });
 }

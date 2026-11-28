@@ -1,0 +1,85 @@
+name: Live Telegram Session
+
+on:
+  workflow_dispatch:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: aifriend-live-session
+  cancel-in-progress: false
+
+jobs:
+  live:
+    if: github.event_name == 'workflow_dispatch' || (startsWith(github.event.issue.title, '[aifriend-session]') && github.event.issue.user.login == 'vanya890' && contains(github.event.issue.body, '"action":"start_live_session"'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout AIFriend
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Validate credentials
+        env:
+          AGENT_SHARED_MEMORY_TOKEN: ${{ secrets.AGENT_SHARED_MEMORY_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: |
+          test -n "$AGENT_SHARED_MEMORY_TOKEN" || { echo "::error::Missing AGENT_SHARED_MEMORY_TOKEN"; exit 1; }
+          test -n "$TELEGRAM_BOT_TOKEN" || { echo "::error::Missing TELEGRAM_BOT_TOKEN"; exit 1; }
+
+      - name: Checkout private runtime
+        uses: actions/checkout@v4
+        with:
+          repository: vanya890/AgentSharedMemory
+          ref: aifriend-runtime
+          path: AgentSharedMemory
+          token: ${{ secrets.AGENT_SHARED_MEMORY_TOKEN }}
+          persist-credentials: true
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Validate and run live worker
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          AGENT_SHARED_MEMORY_TOKEN: ${{ secrets.AGENT_SHARED_MEMORY_TOKEN }}
+          AIFRIEND_RUNTIME_DIR: AgentSharedMemory
+          AIFRIEND_CONTEXT_DIR: AgentSharedMemory/temporary/aifriend/chats
+          AIFRIEND_COMMAND_DIR: AgentSharedMemory/temporary/aifriend/commands
+          AIFRIEND_SESSION_MINUTES: 18
+          AIFRIEND_POLL_SECONDS: 8
+          GITHUB_RUN_ID: ${{ github.run_id }}
+        run: |
+          npm run check
+          npm test
+          npm run live
+
+      - name: Upload temporary Telegram images
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: telegram-media-${{ github.run_id }}
+          path: /tmp/aifriend-media/
+          if-no-files-found: ignore
+          retention-days: 1
+
+      - name: Close session trigger Issue
+        if: success() && github.event_name == 'issues'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            await github.rest.issues.update({
+              ...context.repo,
+              issue_number: context.issue.number,
+              state: 'closed',
+              state_reason: 'completed'
+            });
