@@ -19,7 +19,8 @@ concurrency:
        github.event.issue.user.login == 'vanya890' &&
        github.event.comment.user.login == 'vanya890' &&
        (contains(github.event.comment.body, '"action":"collect_updates"') ||
-        contains(github.event.comment.body, '"action":"replay_archived_updates"')))
+        contains(github.event.comment.body, '"action":"replay_archived_updates"') ||
+        contains(github.event.comment.body, '"action":"execute_private_command"')))
     ) && 'aifriend-runtime-context' || format('aifriend-ignored-{0}', github.run_id) }}
   cancel-in-progress: false
 
@@ -215,3 +216,100 @@ jobs:
           git add -- data/state.json
           git commit -m "chore: reconcile replayed Telegram updates"
           git push origin HEAD:refs/heads/main
+
+  execute:
+    if: >-
+      ${{ github.event_name == 'issue_comment' && github.event.issue.pull_request == null &&
+          github.event.issue.number == 32 &&
+          github.event.issue.title == '[aifriend-control] Telegram Session Control' &&
+          github.event.issue.user.login == 'vanya890' &&
+          github.event.comment.user.login == 'vanya890' &&
+          contains(github.event.comment.body, '"action":"execute_private_command"') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout AIFriend
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Validate credentials
+        env:
+          AGENT_SHARED_MEMORY_TOKEN: ${{ secrets.AGENT_SHARED_MEMORY_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: |
+          test -n "$AGENT_SHARED_MEMORY_TOKEN" || { echo "::error::Missing AGENT_SHARED_MEMORY_TOKEN"; exit 1; }
+          test -n "$TELEGRAM_BOT_TOKEN" || { echo "::error::Missing TELEGRAM_BOT_TOKEN"; exit 1; }
+
+      - name: Checkout private runtime
+        uses: actions/checkout@v4
+        with:
+          repository: vanya890/AgentSharedMemory
+          ref: aifriend-runtime
+          path: AgentSharedMemory
+          token: ${{ secrets.AGENT_SHARED_MEMORY_TOKEN }}
+          persist-credentials: true
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Validate private command reference
+        id: command
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const request = JSON.parse(context.payload.comment.body || '');
+            if (!request || typeof request !== 'object' || Array.isArray(request) ||
+                request.action !== 'execute_private_command' ||
+                typeof request.command_id !== 'string' ||
+                !/^[A-Za-z0-9_-]{1,100}$/.test(request.command_id) ||
+                Object.keys(request).some(key => !['action', 'command_id'].includes(key))) {
+              throw new Error('Expected execute_private_command with one valid command_id');
+            }
+            core.setOutput('command_id', request.command_id);
+
+      - name: Validate project and tests
+        run: |
+          npm run check
+          npm test
+
+      - name: Claim command before sending
+        env:
+          AIFRIEND_COMMAND_STAGE: claim
+          AIFRIEND_COMMAND_ID: ${{ steps.command.outputs.command_id }}
+          AIFRIEND_COMMAND_DIR: AgentSharedMemory/temporary/aifriend/commands
+          AIFRIEND_CONTEXT_DIR: AgentSharedMemory/temporary/aifriend/chats
+        run: node src/execute-private-command.js
+
+      - name: Persist delivery claim before calling Telegram
+        run: |
+          git -C AgentSharedMemory config user.name "github-actions[bot]"
+          git -C AgentSharedMemory config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C AgentSharedMemory add -- temporary/aifriend/commands
+          if ! git -C AgentSharedMemory diff --cached --quiet; then
+            git -C AgentSharedMemory commit -m "chore: claim AIFriend Telegram command"
+            git -C AgentSharedMemory push origin HEAD:refs/heads/aifriend-runtime
+          fi
+
+      - name: Send claimed command
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          AIFRIEND_COMMAND_STAGE: send
+          AIFRIEND_COMMAND_ID: ${{ steps.command.outputs.command_id }}
+          AIFRIEND_COMMAND_DIR: AgentSharedMemory/temporary/aifriend/commands
+          AIFRIEND_CONTEXT_DIR: AgentSharedMemory/temporary/aifriend/chats
+        run: node src/execute-private-command.js
+
+      - name: Persist confirmed or uncertain delivery result
+        if: always()
+        run: |
+          git -C AgentSharedMemory config user.name "github-actions[bot]"
+          git -C AgentSharedMemory config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C AgentSharedMemory add -- temporary/aifriend/chats temporary/aifriend/commands
+          if ! git -C AgentSharedMemory diff --cached --quiet; then
+            git -C AgentSharedMemory commit -m "chore: record AIFriend Telegram command result"
+            git -C AgentSharedMemory push origin HEAD:refs/heads/aifriend-runtime
+          fi
