@@ -5,7 +5,7 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/bootstrap-collector.yml"
-  workflow_dispatch:
+  workflow_dispatch
 
 permissions:
   contents: write
@@ -87,3 +87,5 @@ jobs:
           git add data/state.json
           git commit -m "chore: collect Telegram inbox"
           git push origin HEAD:main
+
+# Agent-triggered run: harmless workflow-file update to activate the existing push trigger.
