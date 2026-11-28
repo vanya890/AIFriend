@@ -70,3 +70,13 @@ export function summarizeUpdateContent(updates = []) {
   }
   return summary;
 }
+
+/**
+ * Telegram can represent an anonymous discussion author as a bot account
+ * plus sender_chat. Keep these thread messages while filtering ordinary bots.
+ */
+export function isIncomingMessage(message = {}) {
+  if (!message.from?.is_bot) return true;
+  const isDiscussion = message.chat?.type === "group" || message.chat?.type === "supergroup";
+  return isDiscussion && Boolean(message.sender_chat) && Number.isSafeInteger(message.message_thread_id);
+}

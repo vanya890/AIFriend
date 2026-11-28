@@ -5,7 +5,7 @@ import { loadState, saveState, wasProcessed, markProcessed, rememberMessage } fr
 import { saveTelegramImage } from "./media.js";
 import { appendChatContext, getImageReference, pruneProcessedPending } from "./context.js";
 import { channelPostKey, linkAutomaticForward, resolveDiscussionThread } from "./threads.js";
-import { extractMessageContent, summarizeUpdateContent } from "./message-content.js";
+import { extractMessageContent, summarizeUpdateContent, isIncomingMessage } from "./message-content.js";
 import { persistRawUpdates } from "./raw-updates.js";
 
 export async function collectOnce({ timeoutSeconds = 0 } = {}) {
@@ -58,7 +58,13 @@ export async function collectOnce({ timeoutSeconds = 0 } = {}) {
       sender: {
         user_id: message.from?.id || null,
         username: message.from?.username || null,
-        display_name: [message.from?.first_name, message.from?.last_name].filter(Boolean).join(" ") || message.chat.title || null
+        display_name: [message.from?.first_name, message.from?.last_name].filter(Boolean).join(" ") || message.chat.title || null,
+        ...(message.sender_chat ? { sender_chat: {
+          id: message.sender_chat.id,
+          title: message.sender_chat.title || null,
+          username: message.sender_chat.username || null,
+          type: message.sender_chat.type || null
+        } } : {})
       },
       ...content,
       date: message.date,
@@ -111,7 +117,7 @@ export async function collectOnce({ timeoutSeconds = 0 } = {}) {
 
     const message = update.message || update.edited_message;
     const editedMessage = Boolean(update.edited_message);
-    if (message && !message.from?.is_bot) {
+    if (message && isIncomingMessage(message)) {
       if (message.is_automatic_forward && message.forward_origin?.type === "channel") {
         // This is the discussion group's copy of the channel post, not a second post
         // and not a user comment. Store it as context, but never queue it for a reply.
