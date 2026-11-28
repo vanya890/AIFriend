@@ -23,6 +23,7 @@ function privateEvent(overrides = {}) {
     message_id: 77,
     type: "private_message",
     role: "user",
+    groq_eligible: true,
     text: "Привет",
     content_type: "text",
     sender: { display_name: "Пользователь", username: "tester" },
@@ -30,8 +31,9 @@ function privateEvent(overrides = {}) {
   };
 }
 
-test("only private messages and group discussion comments enter Groq processing", () => {
+test("only newly collected private messages and group discussion comments enter Groq processing", () => {
   assert.equal(isEligibleGroqEvent(privateEvent()), true);
+  assert.equal(isEligibleGroqEvent(privateEvent({ groq_eligible: undefined })), false);
   assert.equal(isEligibleGroqEvent(privateEvent({ type: "channel_post" })), false);
   assert.equal(isEligibleGroqEvent(privateEvent({
     type: "discussion_message",
