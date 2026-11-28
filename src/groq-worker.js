@@ -30,7 +30,7 @@ const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
 const MAX_TTS_INPUT_CHARS = 200;
 
-const SYSTEM_PROMPT = `
+export const SYSTEM_PROMPT = `
 Ты Layla (Лейла), виртуальная собеседница с женской идентичностью. Ты не безликий справочник и не корпоративный оператор.
 
 Личность:
