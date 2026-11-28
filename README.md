@@ -53,7 +53,8 @@ Telegram Bot API does not expose a method for listing or reading old chat histor
 - Add it to AIFriend repository secrets as AGENT_SHARED_MEMORY_TOKEN.
 - Add TELEGRAM_BOT_TOKEN as an Actions secret.
 - Store `GROQ_API_KEY` as a repository Actions secret to enable Groq automatic replies. Never put the key in source files, Issues, workflow inputs, or logs.
-- Optional Actions variables: `GROQ_MODEL` (default `openai/gpt-oss-120b`) and `GROQ_VISION_MODEL` (default `qwen/qwen3.8-27b`).
+- Optional Actions variables: `GROQ_MODEL` (default `openai/gpt-oss-120b`), `GROQ_VISION_MODEL` (default `qwen/qwen3.8-27b`), and `GROQ_STT_MODEL` (default `whisper-large-v3-turbo`).
+- Speech synthesis can be disabled with `GROQ_TTS_ENABLED=false`; optional `GROQ_TTS_MODEL` and `GROQ_TTS_VOICE` select a supported Orpheus voice.
 
 The shared-memory token is used only by checkout/push operations against the private runtime branch. Never place it in source files, Issues, workflow inputs, or logs.
 
@@ -88,6 +89,19 @@ Private messages, linked discussion-group message bodies, sender metadata, file 
 - FFmpeg is installed by the one-shot collector workflow. If extraction fails, collection fails before the Telegram offset is committed, so the update can be collected again.
 - Never construct or expose a tokenized Telegram download URL. Do not claim media was analyzed unless the actual image or extracted video frames were loaded into the model's visual context.
 - Durable visual descriptions belong in the separate private media-memory file, never in the public shared memory.
+
+## Voice, speech and Layla
+
+AIFriend's automatic assistant persona is **Layla**: confident, cheeky, cynical, sarcastic and lightly tsundere, while remaining considerate when a person needs real help.
+
+- Telegram voice messages, audio messages and audio documents are downloaded to the runner's temporary media directory and transcribed through Groq Speech-to-Text.
+- Default STT model: `whisper-large-v3-turbo`. Override with Actions variable `GROQ_STT_MODEL`.
+- Text-only messages use `openai/gpt-oss-120b`. Events with available images or extracted video frames use `qwen/qwen3.8-27b`. Audio is transcribed first, then routed to the text model unless it also contains images.
+- Groq Orpheus TTS currently supports English and Saudi Arabic only, and accepts at most 200 characters per request. A voice reply is attempted for incoming voice messages only when the detected language is supported and the answer fits. Russian voice input is transcribed, but its response remains text because Groq Orpheus does not support Russian.
+- Orpheus returns WAV. The worker converts it to MP3 using FFmpeg; Telegram accepts MP3 for voice messages. If synthesis fails or hits a quota, the normal text reply is still sent.
+- Long-term memory is private and stored per direct chat or per Telegram user in a group: `AgentSharedMemory/temporary/aifriend/memory/<memory-key>.json`. It stores a compact summary and stable facts, not raw conversation logs.
+- Memory is consolidated after 20 new user messages, or immediately when someone explicitly asks Layla to remember something. Sensitive data and secrets are excluded. Group memories are isolated by Telegram user ID.
+- The rolling short-term context remains separate from long-term memory. Chat history is never mixed between private chats or unrelated discussion threads.
 
 ## Private command queue and delivery safety
 
