@@ -6,6 +6,7 @@ import { saveTelegramImage } from "./media.js";
 import { appendChatContext, getImageReference, pruneProcessedPending } from "./context.js";
 import { channelPostKey, linkAutomaticForward, resolveDiscussionThread } from "./threads.js";
 import { extractMessageContent, summarizeUpdateContent } from "./message-content.js";
+import { persistRawUpdates } from "./raw-updates.js";
 
 export async function collectOnce({ timeoutSeconds = 0 } = {}) {
   const state = await loadState();
@@ -19,6 +20,8 @@ export async function collectOnce({ timeoutSeconds = 0 } = {}) {
 
   const prunedPending = await pruneProcessedPending(process.env.AIFRIEND_CONTEXT_DIR, processedUpdateIds);
   const updates = await getUpdates(state.offset, timeoutSeconds);
+  // Preserve exact Telegram payloads before extraction, deduplication or offset changes.
+  await persistRawUpdates(updates);
   let changed = false;
   let linkedDiscussionMessages = 0;
   let unlinkedDiscussionMessages = 0;
