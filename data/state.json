@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "offset": 380080420,
+  "offset": 380080421,
   "channels": {
     "-1002025597419": {
       "id": -1002025597419,
@@ -28,7 +28,23 @@
   "discussions": {
     "-1003167126457": {
       "title": "Шизофрения завтра Chat",
-      "last_seen_at": "2026-11-28T14:27:48.292Z"
+      "last_seen_at": "2026-11-28T15:35:20.489Z",
+      "message_links": {
+        "1316": {
+          "channel_id": -1002025597419,
+          "channel_post_id": 2727,
+          "discussion_chat_id": -1003167126457,
+          "discussion_root_id": 1316,
+          "post_key": "-1002025597419:2727"
+        },
+        "1322": {
+          "channel_id": -1002025597419,
+          "channel_post_id": 2727,
+          "discussion_chat_id": -1003167126457,
+          "discussion_root_id": 1316,
+          "post_key": "-1002025597419:2727"
+        }
+      }
     }
   },
   "private_chats": {},
@@ -72,7 +88,8 @@
     380080416,
     380080417,
     380080418,
-    380080419
+    380080419,
+    380080420
   ],
   "threads": {}
 }
