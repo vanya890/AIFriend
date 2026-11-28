@@ -55,7 +55,7 @@ export async function persistRawUpdates(updates, options = {}) {
   }
 
   const names = (await fs.readdir(directory))
-    .filter(name => /^\\d+\\.json$/.test(name))
+    .filter(name => /^\d+\.json$/.test(name))
     .sort((a, b) => Number(a.slice(0, -5)) - Number(b.slice(0, -5)));
   const excess = names.length - limit;
   for (const name of names.slice(0, Math.max(0, excess))) {
