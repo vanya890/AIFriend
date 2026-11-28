@@ -35,8 +35,11 @@ At the beginning of a scheduled run or an explicit user request to check/use AIF
    - do not put chat IDs, message text, image information, usernames, or other private content in the Issue.
 4. The Issue is only a safe session-start signal. It is closed automatically after the worker finishes.
 5. A user can also start the workflow manually from GitHub Actions using workflow_dispatch.
+6. After creating the Issue, re-read session.json or inspect the latest Live Telegram Session run before claiming that the worker is active. Do not create a second trigger in the same execution just because the first run has not started yet.
 
 Do not create a new session trigger for every message or every outgoing reply. The worker remains active for up to 18 minutes and polls the private command queue throughout that window.
+
+When the ChatGPT execution is intended to cover the full active window, keep checking the public/private pending queues during that same execution, process newly arrived events, and write outgoing commands as needed until expires_at is reached or the ChatGPT execution itself ends. The Actions worker does not wake ChatGPT when a new Telegram message arrives. If the ChatGPT execution ends early, later messages remain pending for the next scheduled task or explicit manual request.
 
 ## Read and process incoming events
 
