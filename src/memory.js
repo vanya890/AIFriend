@@ -57,6 +57,10 @@ export function wasProcessed(state, id) {
   return state.processed_updates.includes(id);
 }
 
+export function getProcessedUpdateIds(state) {
+  return Array.isArray(state?.processed_updates) ? state.processed_updates : [];
+}
+
 export function markProcessed(state, id) {
   if (state.processed_updates.includes(id)) return;
   state.processed_updates.push(id);
