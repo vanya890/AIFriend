@@ -28,9 +28,23 @@
   "discussions": {
     "-1003167126457": {
       "title": "Шизофрения завтра Chat",
-      "last_seen_at": "2026-11-28T15:35:20.489Z",
+      "last_seen_at": "2026-11-28T15:40:30.112Z",
       "message_links": {
         "1316": {
+          "channel_id": -1002025597419,
+          "channel_post_id": 2727,
+          "discussion_chat_id": -1003167126457,
+          "discussion_root_id": 1316,
+          "post_key": "-1002025597419:2727"
+        },
+        "1320": {
+          "channel_id": -1002025597419,
+          "channel_post_id": 2727,
+          "discussion_chat_id": -1003167126457,
+          "discussion_root_id": 1316,
+          "post_key": "-1002025597419:2727"
+        },
+        "1321": {
           "channel_id": -1002025597419,
           "channel_post_id": 2727,
           "discussion_chat_id": -1003167126457,
