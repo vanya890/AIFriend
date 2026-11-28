@@ -195,7 +195,7 @@ function messageText(entry, isCurrent = false) {
 function toModelMessage(entry, currentEvent, mediaParts) {
   const isAssistant = entry.role === "assistant";
   const role = isAssistant ? "assistant" : "user";
-  const sender = isAssistant ? "AIFriend" : displaySender(entry);
+  const sender = isAssistant ? "Layla" : displaySender(entry);
   const label = entry.type === "channel_post" || entry.type === "edited_channel_post"
     ? "Публикация канала"
     : sender;
@@ -636,9 +636,20 @@ export async function prepareGroqCommands(options = {}) {
         continue;
       }
 
-      const speech = event.media?.media_type === "audio"
-        ? await generateSpeechFile(reply, mediaDirectory, event.transcription_language, { apiKey, commandId, fetchImpl })
-        : null;
+      let speech = null;
+      if (event.media?.media_type === "audio") {
+        try {
+          speech = await generateSpeechFile(
+            reply,
+            mediaDirectory,
+            event.transcription_language,
+            { apiKey, commandId, fetchImpl }
+          );
+        } catch (error) {
+          // A TTS quota or model error must never suppress an otherwise valid text reply.
+          console.warn(`Layla voice synthesis was skipped (${error?.name || "Error"}); sending text instead.`);
+        }
+      }
       const command = speech
         ? {
             action: "send_voice",
