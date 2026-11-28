@@ -1,0 +1,90 @@
+name: Replay archived Telegram updates
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: aifriend-live-session
+  cancel-in-progress: false
+
+jobs:
+  replay:
+    if: startsWith(github.event.issue.title, '[aifriend-replay]') && github.event.issue.user.login == 'vanya890' && contains(github.event.issue.body, '"action":"replay_archived_updates"')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout AIFriend
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Validate credentials
+        env:
+          AGENT_SHARED_MEMORY_TOKEN: \${{ secrets.AGENT_SHARED_MEMORY_TOKEN }}
+        run: |
+          test -n "$AGENT_SHARED_MEMORY_TOKEN" || { echo "::error::Missing AGENT_SHARED_MEMORY_TOKEN"; exit 1; }
+
+      - name: Checkout private runtime
+        uses: actions/checkout@v4
+        with:
+          repository: vanya890/AgentSharedMemory
+          ref: aifriend-runtime
+          path: AgentSharedMemory
+          token: \${{ secrets.AGENT_SHARED_MEMORY_TOKEN }}
+          persist-credentials: true
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Replay selected archived updates
+        env:
+          AIFRIEND_RUNTIME_DIR: AgentSharedMemory
+          AIFRIEND_CONTEXT_DIR: AgentSharedMemory/temporary/aifriend/chats
+          AIFRIEND_RAW_UPDATE_DIR: AgentSharedMemory/temporary/aifriend/raw-updates
+        run: |
+          npm run check
+          npm test
+          node src/replay-raw-updates.js 380080417 380080418
+
+      - name: Persist private chat context
+        env:
+          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git -C AgentSharedMemory config user.name "github-actions[bot]"
+          git -C AgentSharedMemory config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C AgentSharedMemory add -- temporary/aifriend/chats temporary/aifriend/raw-updates
+          if ! git -C AgentSharedMemory diff --cached --quiet; then
+            git -C AgentSharedMemory commit -m "chore: replay archived AIFriend discussion updates"
+            git -C AgentSharedMemory push origin HEAD:refs/heads/aifriend-runtime
+          fi
+
+      - name: Persist public update state
+        run: |
+          git add -- data/state.json
+          if ! git diff --cached --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "chore: reconcile archived Telegram update state"
+            git push origin HEAD:refs/heads/main
+          fi
+
+      - name: Close replay trigger Issue
+        if: success()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            await github.rest.issues.update({
+              ...context.repo,
+              issue_number: context.issue.number,
+              state: 'closed',
+              state_reason: 'completed'
+            });

@@ -8,7 +8,7 @@ import { channelPostKey, linkAutomaticForward, resolveDiscussionThread } from ".
 import { extractMessageContent, summarizeUpdateContent, isIncomingMessage } from "./message-content.js";
 import { persistRawUpdates } from "./raw-updates.js";
 
-export async function collectOnce({ timeoutSeconds = 0 } = {}) {
+export async function collectOnce({ timeoutSeconds = 0, updatesOverride = null, replayProcessedIds = [] } = {}) {
   const state = await loadState();
   let processedUpdateIds = [];
   try {
@@ -19,7 +19,10 @@ export async function collectOnce({ timeoutSeconds = 0 } = {}) {
   }
 
   const prunedPending = await pruneProcessedPending(process.env.AIFRIEND_CONTEXT_DIR, processedUpdateIds);
-  const updates = await getUpdates(state.offset, timeoutSeconds);
+  const updates = Array.isArray(updatesOverride)
+    ? updatesOverride
+    : await getUpdates(state.offset, timeoutSeconds);
+  const replayIds = new Set(replayProcessedIds);
   // Preserve exact Telegram payloads before extraction, deduplication or offset changes.
   await persistRawUpdates(updates);
   let changed = false;
@@ -56,9 +59,9 @@ export async function collectOnce({ timeoutSeconds = 0 } = {}) {
       } : {}),
       ...(options.channelThread ? { channel_thread: options.channelThread } : {}),
       sender: {
-        user_id: message.from?.id || null,
-        username: message.from?.username || null,
-        display_name: [message.from?.first_name, message.from?.last_name].filter(Boolean).join(" ") || message.chat.title || null,
+        user_id: message.sender_chat ? null : (message.from?.id || null),
+        username: message.sender_chat?.username || message.from?.username || null,
+        display_name: message.sender_chat?.title || [message.from?.first_name, message.from?.last_name].filter(Boolean).join(" ") || message.chat.title || null,
         ...(message.sender_chat ? { sender_chat: {
           id: message.sender_chat.id,
           title: message.sender_chat.title || null,
@@ -76,7 +79,7 @@ export async function collectOnce({ timeoutSeconds = 0 } = {}) {
   }
 
   for (const update of updates) {
-    if (wasProcessed(state, update.update_id)) continue;
+    if (wasProcessed(state, update.update_id) && !replayIds.has(update.update_id)) continue;
 
     const channelPost = update.channel_post || update.edited_channel_post;
     if (channelPost) {
