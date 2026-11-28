@@ -73,6 +73,7 @@ export async function collectOnce({ timeoutSeconds = 0, updatesOverride = null, 
       ...content,
       date: message.date,
       status: options.status || (options.pending ? "pending" : "received"),
+      ...(options.pending ? { groq_eligible: true } : {}),
       ...(mediaReference ? { media_reference: mediaReference } : {}),
       ...(media ? { media } : {})
     }, { pending: Boolean(options.pending) });

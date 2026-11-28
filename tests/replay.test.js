@@ -102,3 +102,45 @@ test("replays a processed anonymous discussion update idempotently", async () =>
     await fs.rm(root, { recursive: true, force: true });
   }
 });
+
+
+test("marks newly collected user messages as eligible for Groq automation", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "aifriend-groq-eligible-"));
+  const previous = {
+    STATE_PATH: process.env.STATE_PATH,
+    AIFRIEND_CONTEXT_DIR: process.env.AIFRIEND_CONTEXT_DIR,
+    AIFRIEND_RAW_UPDATE_DIR: process.env.AIFRIEND_RAW_UPDATE_DIR
+  };
+  const chatId = 518492624;
+  try {
+    process.env.STATE_PATH = path.join(root, "public", "state.json");
+    process.env.AIFRIEND_CONTEXT_DIR = path.join(root, "private", "chats");
+    process.env.AIFRIEND_RAW_UPDATE_DIR = path.join(root, "private", "raw-updates");
+
+    const { collectOnce } = await import("../src/index.js?groq-eligibility-test");
+    await collectOnce({
+      updatesOverride: [{
+        update_id: 7001,
+        message: {
+          message_id: 99,
+          from: { id: 12345, is_bot: false, first_name: "Tester" },
+          chat: { id: chatId, type: "private" },
+          date: 1795879335,
+          text: "Свежий тест Groq"
+        }
+      }]
+    });
+
+    const chatPath = path.join(process.env.AIFRIEND_CONTEXT_DIR, chatId + ".json");
+    const context = JSON.parse(await fs.readFile(chatPath, "utf8"));
+    assert.equal(context.pending.length, 1);
+    assert.equal(context.pending[0].text, "Свежий тест Groq");
+    assert.equal(context.pending[0].groq_eligible, true);
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
