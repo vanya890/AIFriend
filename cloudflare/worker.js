@@ -546,13 +546,17 @@ async function processTelegramUpdate(update, env) {
   }
 
   if (event.kind === "discussion_root") {
-    await env.DB.prepare(
-      "INSERT OR IGNORE INTO thread_links (discussion_chat_id, message_id, thread_key, channel_id, channel_post_id, created_at) VALUES (?, ?, ?, ?, ?, ?)"
-    ).bind(
-      event.chatId, event.messageId, event.threadKey, event.channelId,
-      event.channelPostId, new Date().toISOString()
-    ).run();
-    await env.DB.prepare("UPDATE inbox SET status = 'context_only' WHERE update_id = ?").bind(event.updateId).run();
+    const now = new Date().toISOString();
+    await env.DB.batch([
+      env.DB.prepare(
+        "INSERT OR IGNORE INTO thread_links (discussion_chat_id, message_id, thread_key, channel_id, channel_post_id, created_at) VALUES (?, ?, ?, ?, ?, ?)"
+      ).bind(event.chatId, event.messageId, event.threadKey, event.channelId, event.channelPostId, now),
+      // Preserve the channel post as read-only context for replies in this discussion thread.
+      env.DB.prepare(
+        "INSERT OR IGNORE INTO messages (chat_id, thread_key, message_id, update_id, sender_id, sender_name, role, text, created_at) VALUES (?, ?, ?, ?, NULL, ?, 'channel', ?, ?)"
+      ).bind(event.chatId, event.threadKey, event.messageId, event.updateId, event.senderName, event.text || "", now),
+      env.DB.prepare("UPDATE inbox SET status = 'context_only' WHERE update_id = ?").bind(event.updateId)
+    ]);
     return;
   }
 
