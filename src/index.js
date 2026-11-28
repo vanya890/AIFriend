@@ -5,6 +5,7 @@ import { loadState, saveState, wasProcessed, markProcessed, rememberMessage } fr
 import { saveTelegramImage } from "./media.js";
 import { appendChatContext, getImageReference, pruneProcessedPending } from "./context.js";
 import { channelPostKey, linkAutomaticForward, resolveDiscussionThread } from "./threads.js";
+import { extractMessageContent, summarizeUpdateContent } from "./message-content.js";
 
 export async function collectOnce({ timeoutSeconds = 0 } = {}) {
   const state = await loadState();
@@ -21,15 +22,7 @@ export async function collectOnce({ timeoutSeconds = 0 } = {}) {
   let changed = false;
   let linkedDiscussionMessages = 0;
   let unlinkedDiscussionMessages = 0;
-
-  function messageText(message) {
-    return message.text || message.caption || (
-      message.photo ? "[photo]" :
-      message.video ? "[video]" :
-      message.document ? "[document]" :
-      "[non-text message]"
-    );
-  }
+  const contentDiagnostics = summarizeUpdateContent(updates);
 
   function appendInbox(entry) {
     state.inbox ||= [];
@@ -40,6 +33,7 @@ export async function collectOnce({ timeoutSeconds = 0 } = {}) {
   async function recordIncoming(message, updateId, role, type, options = {}) {
     const mediaReference = getImageReference(message);
     const media = mediaReference ? await saveTelegramImage(message, message.chat) : null;
+    const content = extractMessageContent(message);
     await appendChatContext(message.chat.id, {
       role,
       source: "telegram",
@@ -63,7 +57,7 @@ export async function collectOnce({ timeoutSeconds = 0 } = {}) {
         username: message.from?.username || null,
         display_name: [message.from?.first_name, message.from?.last_name].filter(Boolean).join(" ") || message.chat.title || null
       },
-      text: messageText(message),
+      ...content,
       date: message.date,
       status: options.status || (options.pending ? "pending" : "received"),
       ...(mediaReference ? { media_reference: mediaReference } : {}),
@@ -90,7 +84,7 @@ export async function collectOnce({ timeoutSeconds = 0 } = {}) {
       const media = await recordIncoming(channelPost, update.update_id, "channel", type);
       rememberMessage(state, key, {
         type,
-        text: messageText(channelPost),
+        text: extractMessageContent(channelPost).text,
         message_id: channelPost.message_id,
         date: channelPost.date,
         from: chat.title || chat.username || String(chat.id),
@@ -104,7 +98,7 @@ export async function collectOnce({ timeoutSeconds = 0 } = {}) {
         channel_title: chat.title || null,
         channel_username: chat.username || null,
         post_id: channelPost.message_id,
-        text: messageText(channelPost),
+        text: extractMessageContent(channelPost).text,
         ...(media ? { media } : {}),
         date: channelPost.date,
         received_at: new Date().toISOString(),
@@ -173,7 +167,8 @@ export async function collectOnce({ timeoutSeconds = 0 } = {}) {
     known_channels: Object.keys(state.channels).length,
     queued_events: (state.inbox || []).filter(item => item.status === "pending").length,
     linked_discussion_messages: linkedDiscussionMessages,
-    unlinked_discussion_messages: unlinkedDiscussionMessages
+    unlinked_discussion_messages: unlinkedDiscussionMessages,
+    content_diagnostics: contentDiagnostics
   };
 }
 

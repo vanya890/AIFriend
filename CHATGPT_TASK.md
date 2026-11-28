@@ -54,6 +54,13 @@ At each ChatGPT execution, read:
 
 Select public and private pending events whose update_id is not present in processed.json.update_ids. Process them chronologically and keep each event isolated to its chat or discussion thread.
 
+## Interpreting Telegram message content
+
+- Read `content_type`, `text`, and `text_source` together. Text and captions are preserved exactly; formatting entities are available in `entities`.
+- A `null` text body with a media/service `content_type` is a genuinely body-less Telegram message, not a comment whose text ChatGPT should reconstruct.
+- Never infer or invent missing text. If the user reports a text comment that is absent from the private queue, report that the collector did not receive a corresponding text-bearing update and use the aggregate Actions diagnostics to distinguish no update from a body-less update.
+- Do not put raw Telegram updates, message bodies, usernames, chat IDs, or file IDs into public Actions logs or Issues.
+
 ## Channel posts and linked discussion threads
 
 A channel post and its automatic forward into the linked discussion group are two Telegram updates representing one logical post. Never treat them as two prompts and never reply to the automatic forward.
