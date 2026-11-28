@@ -8,6 +8,7 @@ on:
       - ".github/workflows/telegram-agent.yml"
       - ".github/workflows/live-session.yml"
       - "src/**"
+      - "cloudflare/**"
       - "tests/**"
       - "package.json"
   pull_request:
