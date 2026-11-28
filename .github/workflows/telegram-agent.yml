@@ -76,6 +76,12 @@ jobs:
               throw new Error('Expected exactly {"action":"collect_updates"}');
             }
 
+      - name: Install FFmpeg for video frame extraction
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends ffmpeg
+          ffmpeg -version | head -n 1
+
       - name: Run one-shot Telegram collector
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
