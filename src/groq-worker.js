@@ -68,7 +68,10 @@ export function makeGroqCommandId(event) {
 }
 
 export function isEligibleGroqEvent(event) {
-  if (!event || !["private_message", "discussion_message"].includes(event.type)) return false;
+  // Process only events collected after Groq automation was enabled. Historical
+  // pending events remain available to ChatGPT and must not trigger surprise replies.
+  if (!event || event.groq_eligible !== true) return false;
+  if (!["private_message", "discussion_message"].includes(event.type)) return false;
   if (!Number.isSafeInteger(Number(event.chat_id)) || !Number.isSafeInteger(Number(event.message_id))) return false;
   if (event.sender?.sender_chat) return false;
   if (event.sender?.is_bot === true || event.sender?.is_bot === "true") return false;
