@@ -169,16 +169,58 @@ ${messageText(entry, isCurrent)}`;
   return { role, content: body };
 }
 
+export function selectGroqContextEntries(context, event, limit = MAX_CONTEXT_MESSAGES) {
+  const recent = Array.isArray(context?.messages)
+    ? context.messages.slice(-limit)
+    : [];
+  const matchesCurrent = item => item.event_id === event.event_id ||
+    (Number(item.message_id) === Number(event.message_id) &&
+     Number(item.update_id) === Number(event.update_id));
+  const withCurrent = entries => entries.some(matchesCurrent)
+    ? entries
+    : [...entries, event];
+
+  if (event.type !== "discussion_message") {
+    return withCurrent(recent);
+  }
+
+  const postKey = event.channel_thread?.post_key;
+  if (typeof postKey === "string" && postKey) {
+    return withCurrent(recent.filter(item =>
+      item.channel_thread?.post_key === postKey
+    ));
+  }
+
+  const threadId = Number(event.message_thread_id);
+  if (Number.isSafeInteger(threadId) && threadId > 0) {
+    return withCurrent(recent.filter(item =>
+      Number(item.message_thread_id) === threadId ||
+      Number(item.message_id) === threadId
+    ));
+  }
+
+  // A non-forum group message without a reliable channel-post mapping receives
+  // only its own reply ancestry. Never mix unrelated group conversations.
+  const byMessageId = new Map(recent
+    .filter(item => Number.isSafeInteger(Number(item.message_id)))
+    .map(item => [Number(item.message_id), item]));
+  const ancestry = new Set([Number(event.message_id)]);
+  let parentId = Number(event.reply_to_message_id);
+  while (Number.isSafeInteger(parentId) && parentId > 0 && !ancestry.has(parentId)) {
+    ancestry.add(parentId);
+    const parent = byMessageId.get(parentId);
+    if (!parent) break;
+    parentId = Number(parent.reply_to_message_id);
+  }
+  return withCurrent(recent.filter(item => ancestry.has(Number(item.message_id))));
+}
+
 export function buildGroqMessages(context, event, mediaParts = []) {
   const contextLimit = mediaParts.length ? MAX_MEDIA_CONTEXT_MESSAGES : MAX_CONTEXT_MESSAGES;
-  const recent = Array.isArray(context?.messages)
-    ? context.messages.slice(-contextLimit)
-    : [];
+  const entries = selectGroqContextEntries(context, event, contextLimit);
   const isCurrent = item => item.event_id === event.event_id ||
     (Number(item.message_id) === Number(event.message_id) &&
      Number(item.update_id) === Number(event.update_id));
-  const containsCurrent = recent.some(isCurrent);
-  const entries = containsCurrent ? recent : [...recent, event];
   return [
     { role: "system", content: SYSTEM_PROMPT },
     ...entries
