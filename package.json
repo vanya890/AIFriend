@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "start": "node src/index.js",
-    "check": "node --check src/error-details.js && node --check src/message-content.js && node --check src/index.js && node --check src/telegram.js && node --check src/memory.js && node --check src/media.js && node --check src/context.js && node --check src/execute-private-command.js && node --check src/commands.js && node --check src/threads.js && node --check src/raw-updates.js && node --check src/replay-raw-updates.js && node --check tests/message-content.test.js && node --check tests/raw-updates.test.js && node --check tests/commands.test.js && node --check src/groq-worker.js && node --check src/long-term-memory.js && node --check tests/groq-worker.test.js",
+    "check": "node --check src/error-details.js && node --check src/message-content.js && node --check src/index.js && node --check src/telegram.js && node --check src/memory.js && node --check src/media.js && node --check src/context.js && node --check src/execute-private-command.js && node --check src/commands.js && node --check src/threads.js && node --check src/raw-updates.js && node --check src/replay-raw-updates.js && node --check tests/message-content.test.js && node --check tests/raw-updates.test.js && node --check tests/commands.test.js && node --check src/groq-worker.js && node --check src/long-term-memory.js && node --check tests/groq-worker.test.js && node --check tests/long-term-memory.test.js",
     "test": "node --test"
   },
   "engines": {
