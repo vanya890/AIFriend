@@ -10,7 +10,17 @@ permissions:
 
 # Collector, replay and sender must not write the private runtime concurrently.
 concurrency:
-  group: aifriend-runtime-context
+  group: >-
+    ${{ (
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'issue_comment' && github.event.issue.pull_request == null &&
+       github.event.issue.number == 32 &&
+       github.event.issue.title == '[aifriend-control] Telegram Session Control' &&
+       github.event.issue.user.login == 'vanya890' &&
+       github.event.comment.user.login == 'vanya890' &&
+       (contains(github.event.comment.body, '"action":"collect_updates"') ||
+        contains(github.event.comment.body, '"action":"replay_archived_updates"')))
+    ) && 'aifriend-runtime-context' || format('aifriend-ignored-{0}', github.run_id) }}
   cancel-in-progress: false
 
 jobs:
