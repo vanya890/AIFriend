@@ -35,7 +35,7 @@ jobs:
            github.event.comment.user.login == 'vanya890' &&
            contains(github.event.comment.body, '"action":"collect_updates"')) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - name: Checkout AIFriend
         uses: actions/checkout@v4
@@ -92,6 +92,30 @@ jobs:
           npm test
           npm start
 
+      - name: Check optional Groq API key
+        id: groq_config
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+        run: |
+          if [ -n "$GROQ_API_KEY" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::GROQ_API_KEY is not configured. Groq auto-replies are disabled; ChatGPT manual processing remains available."
+          fi
+
+      - name: Generate replies with primary Groq model
+        id: groq
+        if: steps.groq_config.outputs.enabled == 'true'
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GROQ_MODEL: ${{ vars.GROQ_MODEL || 'openai/gpt-oss-120b' }}
+          GROQ_VISION_MODEL: ${{ vars.GROQ_VISION_MODEL || 'qwen/qwen3.8-27b' }}
+          AIFRIEND_CONTEXT_DIR: AgentSharedMemory/temporary/aifriend/chats
+          AIFRIEND_COMMAND_DIR: AgentSharedMemory/temporary/aifriend/commands
+          AIFRIEND_MEDIA_DIR: /tmp/aifriend-media
+        run: node src/groq-worker.js
+
       - name: Upload temporary Telegram images
         if: always()
         uses: actions/upload-artifact@v4
@@ -101,13 +125,64 @@ jobs:
           if-no-files-found: ignore
           retention-days: 1
 
-      - name: Persist private chat context and raw updates
+      - name: Persist private chat context, raw updates and queued replies
         run: |
           git -C AgentSharedMemory config user.name "github-actions[bot]"
           git -C AgentSharedMemory config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git -C AgentSharedMemory add -- temporary/aifriend/chats temporary/aifriend/raw-updates
+          if [ -d AgentSharedMemory/temporary/aifriend/commands ]; then
+            git -C AgentSharedMemory add -- temporary/aifriend/commands
+          fi
           if ! git -C AgentSharedMemory diff --cached --quiet; then
-            git -C AgentSharedMemory commit -m "chore: persist AIFriend Telegram request"
+            git -C AgentSharedMemory commit -m "chore: persist AIFriend Telegram request and Groq queue"
+            git -C AgentSharedMemory push origin HEAD:refs/heads/aifriend-runtime
+          fi
+
+      - name: Claim generated Groq replies before sending
+        if: steps.groq.outputs.command_ids != ''
+        env:
+          GROQ_COMMAND_IDS: ${{ steps.groq.outputs.command_ids }}
+          AIFRIEND_COMMAND_DIR: AgentSharedMemory/temporary/aifriend/commands
+          AIFRIEND_CONTEXT_DIR: AgentSharedMemory/temporary/aifriend/chats
+        run: |
+          IFS=',' read -r -a command_ids <<< "$GROQ_COMMAND_IDS"
+          for command_id in "${command_ids[@]}"; do
+            AIFRIEND_COMMAND_ID="$command_id" AIFRIEND_COMMAND_STAGE=claim node src/execute-private-command.js
+          done
+
+      - name: Persist Groq delivery claims before Telegram API calls
+        if: steps.groq.outputs.command_ids != ''
+        run: |
+          git -C AgentSharedMemory config user.name "github-actions[bot]"
+          git -C AgentSharedMemory config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C AgentSharedMemory add -- temporary/aifriend/commands
+          git -C AgentSharedMemory commit -m "chore: claim Groq-generated Telegram replies"
+          git -C AgentSharedMemory push origin HEAD:refs/heads/aifriend-runtime
+
+      - name: Send generated Groq replies
+        if: steps.groq.outputs.command_ids != ''
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          GROQ_COMMAND_IDS: ${{ steps.groq.outputs.command_ids }}
+          AIFRIEND_COMMAND_DIR: AgentSharedMemory/temporary/aifriend/commands
+          AIFRIEND_CONTEXT_DIR: AgentSharedMemory/temporary/aifriend/chats
+        run: |
+          IFS=',' read -r -a command_ids <<< "$GROQ_COMMAND_IDS"
+          for command_id in "${command_ids[@]}"; do
+            AIFRIEND_COMMAND_ID="$command_id" AIFRIEND_COMMAND_STAGE=send node src/execute-private-command.js
+          done
+
+      - name: Persist confirmed or uncertain Groq delivery results
+        if: always()
+        run: |
+          git -C AgentSharedMemory config user.name "github-actions[bot]"
+          git -C AgentSharedMemory config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C AgentSharedMemory add -- temporary/aifriend/chats
+          if [ -d AgentSharedMemory/temporary/aifriend/commands ]; then
+            git -C AgentSharedMemory add -- temporary/aifriend/commands
+          fi
+          if ! git -C AgentSharedMemory diff --cached --quiet; then
+            git -C AgentSharedMemory commit -m "chore: record Groq Telegram delivery results"
             git -C AgentSharedMemory push origin HEAD:refs/heads/aifriend-runtime
           fi
 
