@@ -155,11 +155,11 @@ function toModelMessage(entry, currentEvent, mediaParts) {
   const label = entry.type === "channel_post" || entry.type === "edited_channel_post"
     ? "Публикация канала"
     : sender;
-  const body = `[${label}]
-${messageText(entry)}`;
   const isCurrent = entry.event_id === currentEvent.event_id ||
     (Number(entry.message_id) === Number(currentEvent.message_id) &&
      Number(entry.update_id) === Number(currentEvent.update_id));
+  const body = `[${label}]
+${messageText(entry, isCurrent)}`;
   if (isCurrent && mediaParts.length) {
     return {
       role,
