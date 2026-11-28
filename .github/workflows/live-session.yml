@@ -100,8 +100,10 @@ jobs:
       - name: Validate credentials
         env:
           AGENT_SHARED_MEMORY_TOKEN: ${{ secrets.AGENT_SHARED_MEMORY_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
         run: |
           test -n "$AGENT_SHARED_MEMORY_TOKEN" || { echo "::error::Missing AGENT_SHARED_MEMORY_TOKEN"; exit 1; }
+          test -n "$TELEGRAM_BOT_TOKEN" || { echo "::error::Missing TELEGRAM_BOT_TOKEN"; exit 1; }
 
       - name: Checkout private runtime
         uses: actions/checkout@v4
@@ -123,10 +125,28 @@ jobs:
           AIFRIEND_CONTEXT_DIR: AgentSharedMemory/temporary/aifriend/chats
           AIFRIEND_RAW_UPDATE_DIR: AgentSharedMemory/temporary/aifriend/raw-updates
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          REPLAY_ISSUE_BODY: ${{ github.event.issue.body }}
         run: |
           npm run check
           npm test
-          node src/replay-raw-updates.js 380080417 380080418
+          node --input-type=module <<'NODE'
+          import { spawnSync } from "node:child_process";
+          const request = JSON.parse(process.env.REPLAY_ISSUE_BODY || "{}");
+          if (request.action !== "replay_archived_updates" ||
+              !Array.isArray(request.update_ids) ||
+              request.update_ids.length < 1 ||
+              request.update_ids.length > 100 ||
+              request.update_ids.some(id => !Number.isSafeInteger(id) || id < 0) ||
+              new Set(request.update_ids).size !== request.update_ids.length) {
+            throw new Error("Invalid archived replay request");
+          }
+          const result = spawnSync(process.execPath, [
+            "src/replay-raw-updates.js",
+            ...request.update_ids.map(String)
+          ], { stdio: "inherit" });
+          if (result.error) throw result.error;
+          if (result.status !== 0) process.exit(result.status || 1);
+          NODE
 
       - name: Upload replayed Telegram images
         if: always()
