@@ -1,11 +1,207 @@
-name: Retired Telegram Collector
+name: AIFriend One-Shot Telegram Worker
 
 on:
   workflow_dispatch:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: write
+
+# Collector, replay and sender must not write the private runtime concurrently.
+concurrency:
+  group: aifriend-runtime-context
+  cancel-in-progress: false
 
 jobs:
-  retired:
+  collect:
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' ||
+          (github.event_name == 'issue_comment' && github.event.issue.pull_request == null &&
+           github.event.issue.number == 32 &&
+           github.event.issue.title == '[aifriend-control] Telegram Session Control' &&
+           github.event.issue.user.login == 'vanya890' &&
+           github.event.comment.user.login == 'vanya890' &&
+           contains(github.event.comment.body, '"action":"collect_updates"')) }}
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - name: Explain replacement
-        run: echo "This workflow is retired. Start the Live Telegram Session workflow instead; only one Telegram getUpdates poller may run."
+      - name: Checkout AIFriend
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Validate credentials
+        env:
+          AGENT_SHARED_MEMORY_TOKEN: ${{ secrets.AGENT_SHARED_MEMORY_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: |
+          test -n "$AGENT_SHARED_MEMORY_TOKEN" || { echo "::error::Missing AGENT_SHARED_MEMORY_TOKEN"; exit 1; }
+          test -n "$TELEGRAM_BOT_TOKEN" || { echo "::error::Missing TELEGRAM_BOT_TOKEN"; exit 1; }
+
+      - name: Checkout private runtime
+        uses: actions/checkout@v4
+        with:
+          repository: vanya890/AgentSharedMemory
+          ref: aifriend-runtime
+          path: AgentSharedMemory
+          token: ${{ secrets.AGENT_SHARED_MEMORY_TOKEN }}
+          persist-credentials: true
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Validate request and collect currently available updates
+        if: github.event_name == 'issue_comment'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const request = JSON.parse(context.payload.comment.body || '');
+            if (request.action !== 'collect_updates' ||
+                Object.keys(request).some(key => key !== 'action')) {
+              throw new Error('Expected exactly {"action":"collect_updates"}');
+            }
+
+      - name: Run one-shot Telegram collector
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          AIFRIEND_CONTEXT_DIR: AgentSharedMemory/temporary/aifriend/chats
+          AIFRIEND_RAW_UPDATE_DIR: AgentSharedMemory/temporary/aifriend/raw-updates
+        run: |
+          npm run check
+          npm test
+          npm start
+
+      - name: Upload temporary Telegram images
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: telegram-media-${{ github.run_id }}
+          path: /tmp/aifriend-media/
+          if-no-files-found: ignore
+          retention-days: 1
+
+      - name: Persist private chat context and raw updates
+        run: |
+          git -C AgentSharedMemory config user.name "github-actions[bot]"
+          git -C AgentSharedMemory config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C AgentSharedMemory add -- temporary/aifriend/chats temporary/aifriend/raw-updates
+          if ! git -C AgentSharedMemory diff --cached --quiet; then
+            git -C AgentSharedMemory commit -m "chore: persist AIFriend Telegram request"
+            git -C AgentSharedMemory push origin HEAD:refs/heads/aifriend-runtime
+          fi
+
+      - name: Persist public collector state
+        run: |
+          if git diff --quiet -- data/state.json; then
+            echo "No public inbox changes."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- data/state.json
+          git commit -m "chore: collect Telegram updates on request"
+          git push origin HEAD:refs/heads/main
+
+  replay:
+    if: >-
+      ${{ github.event_name == 'issue_comment' && github.event.issue.pull_request == null &&
+          github.event.issue.number == 32 &&
+          github.event.issue.title == '[aifriend-control] Telegram Session Control' &&
+          github.event.issue.user.login == 'vanya890' &&
+          github.event.comment.user.login == 'vanya890' &&
+          contains(github.event.comment.body, '"action":"replay_archived_updates"') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout AIFriend
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Validate credentials
+        env:
+          AGENT_SHARED_MEMORY_TOKEN: ${{ secrets.AGENT_SHARED_MEMORY_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: |
+          test -n "$AGENT_SHARED_MEMORY_TOKEN" || { echo "::error::Missing AGENT_SHARED_MEMORY_TOKEN"; exit 1; }
+          test -n "$TELEGRAM_BOT_TOKEN" || { echo "::error::Missing TELEGRAM_BOT_TOKEN"; exit 1; }
+
+      - name: Checkout private runtime
+        uses: actions/checkout@v4
+        with:
+          repository: vanya890/AgentSharedMemory
+          ref: aifriend-runtime
+          path: AgentSharedMemory
+          token: ${{ secrets.AGENT_SHARED_MEMORY_TOKEN }}
+          persist-credentials: true
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Validate replay request and replay archived updates
+        env:
+          AIFRIEND_RUNTIME_DIR: AgentSharedMemory
+          AIFRIEND_CONTEXT_DIR: AgentSharedMemory/temporary/aifriend/chats
+          AIFRIEND_RAW_UPDATE_DIR: AgentSharedMemory/temporary/aifriend/raw-updates
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          REPLAY_REQUEST: ${{ github.event.comment.body }}
+        run: |
+          npm run check
+          npm test
+          node --input-type=module <<'NODE'
+          import { spawnSync } from "node:child_process";
+          const request = JSON.parse(process.env.REPLAY_REQUEST || "{}");
+          if (request.action !== "replay_archived_updates" ||
+              !Array.isArray(request.update_ids) ||
+              request.update_ids.length < 1 ||
+              request.update_ids.length > 100 ||
+              request.update_ids.some(id => !Number.isSafeInteger(id) || id < 0) ||
+              new Set(request.update_ids).size !== request.update_ids.length) {
+            throw new Error("Invalid archived replay request");
+          }
+          const result = spawnSync(process.execPath, [
+            "src/replay-raw-updates.js",
+            ...request.update_ids.map(String)
+          ], { stdio: "inherit" });
+          if (result.error) throw result.error;
+          if (result.status !== 0) process.exit(result.status || 1);
+          NODE
+
+      - name: Upload replayed Telegram images
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: telegram-media-replay-${{ github.run_id }}
+          path: /tmp/aifriend-media/
+          if-no-files-found: ignore
+          retention-days: 1
+
+      - name: Persist replayed private context
+        run: |
+          git -C AgentSharedMemory config user.name "github-actions[bot]"
+          git -C AgentSharedMemory config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C AgentSharedMemory add -- temporary/aifriend/chats temporary/aifriend/raw-updates
+          if ! git -C AgentSharedMemory diff --cached --quiet; then
+            git -C AgentSharedMemory commit -m "chore: replay archived AIFriend updates"
+            git -C AgentSharedMemory push origin HEAD:refs/heads/aifriend-runtime
+          fi
+
+      - name: Persist replayed public state
+        run: |
+          if git diff --quiet -- data/state.json; then
+            echo "No public replay state changes."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- data/state.json
+          git commit -m "chore: reconcile replayed Telegram updates"
+          git push origin HEAD:refs/heads/main
