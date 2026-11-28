@@ -11,7 +11,8 @@ import {
   isEligibleGroqEvent,
   makeGroqCommandId,
   prepareGroqCommands,
-  selectRepresentativeFrameFiles
+  selectRepresentativeFrameFiles,
+  selectGroqContextEntries
 } from "../src/groq-worker.js";
 
 function privateEvent(overrides = {}) {
@@ -218,4 +219,58 @@ test("records an explicit no-reply decision without sending a Telegram command",
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }
+});
+
+
+test("isolates linked group comments to their canonical channel-post thread", () => {
+  const event = privateEvent({
+    type: "discussion_message",
+    channel_thread: { post_key: "-100:42" }
+  });
+  const context = {
+    messages: [
+      { role: "channel", type: "discussion_post_link", message_id: 700, text: "Post A", channel_thread: { post_key: "-100:42" } },
+      { role: "user", type: "discussion_message", message_id: 701, text: "Comment A", channel_thread: { post_key: "-100:42" } },
+      { role: "channel", type: "discussion_post_link", message_id: 800, text: "Post B", channel_thread: { post_key: "-100:43" } },
+      { role: "user", type: "discussion_message", message_id: 801, text: "Comment B", channel_thread: { post_key: "-100:43" } },
+      event
+    ]
+  };
+  const selected = selectGroqContextEntries(context, event);
+  assert.deepEqual(selected.map(item => item.message_id), [700, 701, 77]);
+  assert.equal(selected.some(item => item.text === "Comment B"), false);
+});
+
+test("isolates forum discussion messages by Telegram message_thread_id", () => {
+  const event = privateEvent({
+    type: "discussion_message",
+    message_thread_id: 900
+  });
+  const context = {
+    messages: [
+      { role: "user", type: "discussion_message", message_id: 901, message_thread_id: 900, text: "Same topic" },
+      { role: "user", type: "discussion_message", message_id: 902, message_thread_id: 9010, text: "Other topic" },
+      event
+    ]
+  };
+  const selected = selectGroqContextEntries(context, event);
+  assert.deepEqual(selected.map(item => item.message_id), [901, 77]);
+});
+
+test("uses only the reply ancestry for unlinked non-forum group messages", () => {
+  const event = privateEvent({
+    type: "discussion_message",
+    reply_to_message_id: 10
+  });
+  const context = {
+    messages: [
+      { role: "user", type: "discussion_message", message_id: 8, reply_to_message_id: null, text: "Root comment" },
+      { role: "user", type: "discussion_message", message_id: 10, reply_to_message_id: 8, text: "Parent reply" },
+      { role: "user", type: "discussion_message", message_id: 11, reply_to_message_id: null, text: "Unrelated group chat" },
+      event
+    ]
+  };
+  const selected = selectGroqContextEntries(context, event);
+  assert.deepEqual(selected.map(item => item.message_id), [8, 10, 77]);
+  assert.equal(selected.some(item => item.text === "Unrelated group chat"), false);
 });
