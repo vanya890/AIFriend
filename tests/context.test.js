@@ -55,6 +55,31 @@ test("keeps pending events separately from the rolling context window", async ()
   }
 });
 
+test("reclassifying an event as context-only removes its stale pending copy", async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "aifriend-context-"));
+  try {
+    const event = {
+      update_id: 410,
+      message_id: 1316,
+      event_id: "telegram:-1003167126457:1316",
+      text: "channel post forward",
+      type: "discussion_message"
+    };
+    await appendChatContext(-1003167126457, event, { directory, pending: true });
+    await appendChatContext(-1003167126457, {
+      ...event,
+      type: "discussion_post_link",
+      status: "context_only"
+    }, { directory, pending: false });
+    const chat = JSON.parse(await fs.readFile(path.join(directory, "-1003167126457.json"), "utf8"));
+    assert.equal(chat.messages.length, 1);
+    assert.equal(chat.messages[0].type, "discussion_post_link");
+    assert.equal(chat.pending.length, 0);
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("records bot replies as assistant messages", async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "aifriend-context-"));
   try {
@@ -102,13 +127,15 @@ test("prunes only acknowledged events from the pending queue", async () => {
       await appendChatContext(555, {
         update_id: i,
         message_id: i,
-        text: String(i)
+        text: String(i),
+        type: i === 2 ? "discussion_post_link" : "discussion_message",
+        status: i === 2 ? "context_only" : "pending"
       }, { directory, pending: true });
     }
-    const removed = await pruneProcessedPending(directory, [1, 3]);
+    const removed = await pruneProcessedPending(directory, [1]);
     const chat = JSON.parse(await fs.readFile(path.join(directory, "555.json"), "utf8"));
     assert.equal(removed, 2);
-    assert.deepEqual(chat.pending.map(item => item.update_id), [2]);
+    assert.deepEqual(chat.pending.map(item => item.update_id), [3]);
     assert.equal(chat.messages.length, 3);
   } finally {
     await fs.rm(directory, { recursive: true, force: true });
