@@ -11,7 +11,8 @@ const GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions";
 const GROQ_STT_URL = "https://api.groq.com/openai/v1/audio/transcriptions";
 const GROQ_STT_TRANSLATION_URL = "https://api.groq.com/openai/v1/audio/translations";
 const GROQ_TTS_URL = "https://api.groq.com/openai/v1/audio/speech";
-const DEFAULT_TEXT_MODEL = "openai/gpt-oss-20b";
+const DEFAULT_TEXT_MODEL = "openai/gpt-oss-120b";
+const FALLBACK_TEXT_MODEL = "openai/gpt-oss-20b";
 const DEFAULT_COMPOUND_MODEL = "groq/compound-mini";
 const DEFAULT_DEEP_RESEARCH_MODEL = "groq/compound";
 const DEFAULT_VISION_MODEL = "qwen/qwen3.8-27b";
@@ -343,7 +344,7 @@ async function imagePart(event, env) {
   };
 }
 
-async function completeGroq(messages, model, env, options = {}) {
+export async function completeGroq(messages, model, env, options = {}) {
   const request = {
     model,
     messages,
@@ -370,6 +371,15 @@ async function completeGroq(messages, model, env, options = {}) {
       if (attempt === 2 || (status && ![429, 500, 502, 503, 504].includes(status))) break;
       await new Promise(resolve => setTimeout(resolve, 500 * (attempt + 1)));
     }
+  }
+  if (model === DEFAULT_TEXT_MODEL) {
+    console.warn(JSON.stringify({
+      event: "groq_model_fallback",
+      primary_model: DEFAULT_TEXT_MODEL,
+      fallback_model: FALLBACK_TEXT_MODEL,
+      error_type: lastError?.name || "Error"
+    }));
+    return completeGroq(messages, FALLBACK_TEXT_MODEL, env, options);
   }
   throw lastError || new Error("Groq completion failed");
 }

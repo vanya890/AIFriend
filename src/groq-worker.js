@@ -21,7 +21,8 @@ const DEFAULT_STT_MODEL = "whisper-large-v3-turbo";
 const DEFAULT_STT_TRANSLATION_MODEL = "whisper-large-v3";
 const DEFAULT_TTS_ENGLISH_MODEL = "canopylabs/orpheus-v1-english";
 const DEFAULT_TTS_ARABIC_MODEL = "canopylabs/orpheus-arabic-saudi";
-const DEFAULT_TEXT_MODEL = "openai/gpt-oss-20b";
+const DEFAULT_TEXT_MODEL = "openai/gpt-oss-120b";
+const FALLBACK_TEXT_MODEL = "openai/gpt-oss-20b";
 const DEFAULT_VISION_MODEL = "qwen/qwen3.8-27b";
 const DEFAULT_COMPOUND_MODEL = "groq/compound-mini";
 const DEFAULT_DEEP_RESEARCH_MODEL = "groq/compound";
@@ -320,10 +321,9 @@ function responseText(payload) {
   return "";
 }
 
-export async function callGroq(messages, options = {}) {
+async function callGroqWithModel(messages, options, model) {
   const apiKey = options.apiKey || process.env.GROQ_API_KEY;
   if (!apiKey) throw new Error("Missing GROQ_API_KEY");
-  const model = options.model || process.env.GROQ_MODEL || DEFAULT_TEXT_MODEL;
   const fetchImpl = options.fetchImpl || fetch;
   const request = {
     model,
@@ -360,6 +360,16 @@ export async function callGroq(messages, options = {}) {
     await new Promise(resolve => setTimeout(resolve, delay));
   }
   throw new Error(`Groq API failed after retries (HTTP ${lastStatus || "unknown"})`);
+}
+
+export async function callGroq(messages, options = {}) {
+  const model = options.model || process.env.GROQ_MODEL || DEFAULT_TEXT_MODEL;
+  try {
+    return await callGroqWithModel(messages, options, model);
+  } catch (error) {
+    if (model !== DEFAULT_TEXT_MODEL) throw error;
+    return callGroqWithModel(messages, options, FALLBACK_TEXT_MODEL);
+  }
 }
 
 function normalizeReply(text) {

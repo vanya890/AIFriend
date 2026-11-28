@@ -148,6 +148,28 @@ test("calls the OpenAI-compatible Groq Chat Completions endpoint", async () => {
   assert.equal(JSON.parse(request.options.body).temperature, 0.7);
 });
 
+test("falls back from GPT-OSS 120B to 20B when the primary model is unavailable", async () => {
+  const requestedModels = [];
+  const reply = await callGroq([{ role: "user", content: "test" }], {
+    apiKey: "test-secret",
+    fetchImpl: async (_url, options) => {
+      const model = JSON.parse(options.body).model;
+      requestedModels.push(model);
+      if (model === "openai/gpt-oss-120b") {
+        return { ok: false, status: 404, headers: { get: () => null } };
+      }
+      return {
+        ok: true,
+        async json() {
+          return { choices: [{ message: { content: "fallback reply" } }] };
+        }
+      };
+    }
+  });
+  assert.equal(reply, "fallback reply");
+  assert.deepEqual(requestedModels, ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]);
+});
+
 test("prepares a private send command and does not generate it twice", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "aifriend-groq-"));
   const contextDirectory = path.join(root, "chats");
@@ -322,7 +344,7 @@ test("routes on-demand searches and calculations through Groq Compound", () => {
   assert.equal(isDeepCompoundRequest("/research compare several providers"), true);
   assert.equal(selectGroqModel({ requestText: "/search current Groq models" }), "groq/compound-mini");
   assert.equal(selectGroqModel({ requestText: "/research compare several providers" }), "groq/compound");
-  assert.equal(selectGroqModel({ requestText: "hello" }), "openai/gpt-oss-20b");
+  assert.equal(selectGroqModel({ requestText: "hello" }), "openai/gpt-oss-120b");
 });
 
 test("detects explicit English translation requests for audio captions", () => {

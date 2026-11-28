@@ -8,6 +8,7 @@ import {
   sanitizeMemoryUpdate,
   trimConversationContext,
   selectGroqModel,
+  completeGroq,
   isCompoundRequest,
   isDeepCompoundRequest,
   selectGroqTtsConfig,
@@ -128,7 +129,7 @@ test("bounds rolling context and applies separate Groq text and vision routes", 
   const messages = Array.from({ length: 60 }, (_, i) => ({ role: "user", content: String(i) }));
   assert.equal(trimConversationContext(messages, 12).length, 12);
   assert.equal(trimConversationContext(messages, 12)[0].content, "48");
-  assert.equal(selectGroqModel({ hasImage: false }), "openai/gpt-oss-20b");
+  assert.equal(selectGroqModel({ hasImage: false }), "openai/gpt-oss-120b");
   assert.equal(selectGroqModel({ hasImage: true }), "qwen/qwen3.8-27b");
   assert.equal(selectGroqModel({ hasImage: false, env: { GROQ_MODEL: "openai/gpt-oss-120b" } }), "openai/gpt-oss-120b");
   assert.equal(selectGroqModel({ hasImage: true, env: { GROQ_VISION_MODEL: "qwen/custom-vision" } }), "qwen/custom-vision");
@@ -137,7 +138,34 @@ test("bounds rolling context and applies separate Groq text and vision routes", 
   assert.equal(selectGroqModel({ requestText: "/search Groq pricing" }), "groq/compound-mini");
   assert.equal(selectGroqModel({ requestText: "/research Groq pricing" }), "groq/compound");
   assert.equal(selectGroqModel({ requestText: "/search", env: { GROQ_COMPOUND_MODEL: "groq/compound" } }), "groq/compound");
-  assert.equal(selectGroqModel({ requestText: "hello" }), "openai/gpt-oss-20b");
+  assert.equal(selectGroqModel({ requestText: "hello" }), "openai/gpt-oss-120b");
+});
+
+test("falls back from Groq GPT-OSS 120B to 20B when the primary model is unavailable", async () => {
+  const originalFetch = globalThis.fetch;
+  const requestedModels = [];
+  globalThis.fetch = async (_url, options) => {
+    const model = JSON.parse(options.body).model;
+    requestedModels.push(model);
+    if (model === "openai/gpt-oss-120b") return { ok: false, status: 404 };
+    return {
+      ok: true,
+      async json() {
+        return { choices: [{ message: { content: "fallback reply" } }] };
+      }
+    };
+  };
+  try {
+    const reply = await completeGroq(
+      [{ role: "user", content: "test" }],
+      "openai/gpt-oss-120b",
+      { GROQ_API_KEY: "test-secret" }
+    );
+    assert.equal(reply, "fallback reply");
+    assert.deepEqual(requestedModels, ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 test("routes normal speech through Whisper Turbo and explicit translation through Whisper V3", () => {
