@@ -92,6 +92,37 @@ jobs:
           npm test
           npm start
 
+      - name: Upload temporary Telegram images
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: telegram-media-${{ github.run_id }}
+          path: /tmp/aifriend-media/
+          if-no-files-found: ignore
+          retention-days: 1
+
+      - name: Persist collected private chat context and raw updates
+        run: |
+          git -C AgentSharedMemory config user.name "github-actions[bot]"
+          git -C AgentSharedMemory config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C AgentSharedMemory add -- temporary/aifriend/chats temporary/aifriend/raw-updates
+          if ! git -C AgentSharedMemory diff --cached --quiet; then
+            git -C AgentSharedMemory commit -m "chore: persist AIFriend Telegram request"
+            git -C AgentSharedMemory push origin HEAD:refs/heads/aifriend-runtime
+          fi
+
+      - name: Persist public collector state
+        run: |
+          if git diff --quiet -- data/state.json; then
+            echo "No public inbox changes."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- data/state.json
+          git commit -m "chore: collect Telegram updates on request"
+          git push origin HEAD:refs/heads/main
+
       - name: Check optional Groq API key
         id: groq_config
         env:
@@ -116,25 +147,16 @@ jobs:
           AIFRIEND_MEDIA_DIR: /tmp/aifriend-media
         run: node src/groq-worker.js
 
-      - name: Upload temporary Telegram images
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: telegram-media-${{ github.run_id }}
-          path: /tmp/aifriend-media/
-          if-no-files-found: ignore
-          retention-days: 1
-
-      - name: Persist private chat context, raw updates and queued replies
+      - name: Persist Groq-generated commands and decisions
+        if: always() && steps.groq_config.outputs.enabled == 'true'
         run: |
           git -C AgentSharedMemory config user.name "github-actions[bot]"
           git -C AgentSharedMemory config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git -C AgentSharedMemory add -- temporary/aifriend/chats temporary/aifriend/raw-updates
           if [ -d AgentSharedMemory/temporary/aifriend/commands ]; then
             git -C AgentSharedMemory add -- temporary/aifriend/commands
           fi
           if ! git -C AgentSharedMemory diff --cached --quiet; then
-            git -C AgentSharedMemory commit -m "chore: persist AIFriend Telegram request and Groq queue"
+            git -C AgentSharedMemory commit -m "chore: persist Groq reply queue"
             git -C AgentSharedMemory push origin HEAD:refs/heads/aifriend-runtime
           fi
 
@@ -185,19 +207,6 @@ jobs:
             git -C AgentSharedMemory commit -m "chore: record Groq Telegram delivery results"
             git -C AgentSharedMemory push origin HEAD:refs/heads/aifriend-runtime
           fi
-
-      - name: Persist public collector state
-        run: |
-          if git diff --quiet -- data/state.json; then
-            echo "No public inbox changes."
-            exit 0
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -- data/state.json
-          git commit -m "chore: collect Telegram updates on request"
-          git push origin HEAD:refs/heads/main
-
   replay:
     if: >-
       ${{ github.event_name == 'issue_comment' && github.event.issue.pull_request == null &&
