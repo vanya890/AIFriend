@@ -4,7 +4,7 @@ import path from "node:path";
 const MAX_FACTS = 60;
 const MAX_SUMMARY_CHARS = 1400;
 const MAX_FACT_VALUE_CHARS = 360;
-const CONSOLIDATE_AFTER_MESSAGES = 8;
+const CONSOLIDATE_AFTER_MESSAGES = 20;
 const EXPLICIT_MEMORY_REQUEST = /(?:запомни|запиши\s+(?:это\s+)?в\s+памят|не\s+забывай|сохрани\s+(?:это|информац)|remember\s+this|don't\s+forget)/iu;
 const SENSITIVE_MEMORY = /(?:парол|password|api[\s_-]*key|токен|token|секрет|secret|seed[\s_-]*phrase|recovery\s+code|номер\s+карты|bank\s+card|диагноз|болезн|медицин|здоровь|health|religion|религи|политическ|political|sexuality|сексуальн|criminal\s+history|судимост)/iu;
 
