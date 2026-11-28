@@ -55,6 +55,7 @@ jobs:
           AIFRIEND_RUNTIME_DIR: AgentSharedMemory
           AIFRIEND_CONTEXT_DIR: AgentSharedMemory/temporary/aifriend/chats
           AIFRIEND_COMMAND_DIR: AgentSharedMemory/temporary/aifriend/commands
+          AIFRIEND_RAW_UPDATE_DIR: AgentSharedMemory/temporary/aifriend/raw-updates
           AIFRIEND_SESSION_MINUTES: 18
           AIFRIEND_POLL_SECONDS: 8
           GITHUB_RUN_ID: ${{ github.run_id }}
