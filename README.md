@@ -4,27 +4,26 @@ Telegram ↔ ChatGPT bridge. No OpenAI API and no model runs inside GitHub Actio
 
 ## Architecture
 
-1. A single GitHub Actions Live Worker runs for up to 18 minutes per session.
-2. The worker uses Telegram long polling, stores updates, and maintains private per-chat context in vanya890/AgentSharedMemory, branch aifriend-runtime.
-3. ChatGPT remains the only reasoning and vision layer. It runs only when a scheduled ChatGPT task executes or when the user explicitly asks it to check/use the bot.
-4. ChatGPT reads public channel events and private pending messages, inspects available image artifacts, and writes prepared commands to the private command queue.
-5. The already-running worker polls that queue and sends commands through Telegram Bot API. A command does not start a new Actions run.
-6. When the session ends, the worker stores its status and all offsets/context. A later scheduled task or manual request can start another session.
+1. AIFriend uses **one-shot GitHub Actions workers only**. There is no long-running process, continuous poller, or scheduled Telegram collection.
+2. The collector calls Telegram `getUpdates` with `timeout=0`, persists currently available updates and then exits.
+3. ChatGPT is the only reasoning and vision layer. It reads pending events, inspects available image artifacts, and decides whether a reply is needed.
+4. Sending a reply is a separate one-shot Actions run. ChatGPT writes the command JSON to the private runtime and explicitly requests its execution.
+5. Archived updates can be replayed by a separate one-shot request. Actions never generates replies or wakes ChatGPT.
 
-GitHub Actions is a transport/runtime layer. It does not generate replies or wake ChatGPT. A worker session may be active while no ChatGPT task is running; incoming messages remain queued until ChatGPT checks them.
+A worker runs only after an explicit request. If nobody requests collection, AIFriend does not poll Telegram in the background. Telegram messages remain available to the next requested collection while Telegram retains them for the bot.
 
-## Starting a session
+## Requesting a worker
 
-- Use the single permanent control Issue: https://github.com/vanya890/AIFriend/issues/32, titled `[aifriend-control] Telegram Session Control`.
-- Never create a new `[aifriend-session]` or `[aifriend-replay]` Issue for routine control.
-- To start a Live Worker, add a comment to Issue #32 containing exactly this compact JSON: `{"action":"start_live_session"}`.
-- To replay archived updates, add a comment to the same Issue, for example: `{"action":"replay_archived_updates","update_ids":[380080422]}`.
-- Only comments by `vanya890` on this exact Issue trigger runs. The control Issue itself stays open; comments provide the command history and Actions provides run history.
-- Replay comments do not cancel an active Live Worker. A new live-session comment may replace an older running session through the shared concurrency group.
-- Before adding a start comment, ChatGPT checks `temporary/aifriend/runtime/session.json`. If status is active and `expires_at` is in the future, it reuses that session rather than starting another.
-- A manual session can also be started from the Live Telegram Session workflow using `workflow_dispatch`.
-- Legacy `[aifriend-session]` and `[aifriend-replay]` Issue triggers have been retired and closed. The workflow no longer reacts to Issue creation. Do not create new ones.
-- The worker is configured for 18 minutes, leaving a safety margin under the 20-minute Actions job timeout.
+Use the single permanent control Issue: https://github.com/vanya890/AIFriend/issues/32, titled `[aifriend-control] Telegram Session Control`. Keep it open; do not create an Issue per message or command.
+
+Post one of these compact JSON comments as `vanya890`:
+
+- Collect currently available Telegram updates: `{"action":"collect_updates"}`
+- Execute a private command after creating its JSON file: `{"action":"execute_private_command","command_id":"tg-123"}`
+- Replay archived update IDs: `{"action":"replay_archived_updates","update_ids":[123]}`
+
+Only comments by `vanya890` on Issue #32 trigger these operations. Every run performs one operation and exits. The collector can also be started manually with `workflow_dispatch`; manual dispatch does not enable continuous polling.
+
 ## Required Telegram setup
 
 - Create a bot with @BotFather and store its token as Actions secret TELEGRAM_BOT_TOKEN.
@@ -76,7 +75,7 @@ Private messages, linked discussion-group message bodies, sender metadata, file 
 
 - Incoming text is stored exactly as received in the private per-chat context. Captions are stored as the message body with `text_source: "caption"`; Telegram formatting entities are retained separately.
 - Messages without a text body are not assigned invented placeholder text. Their `content_type` records the Telegram media or service-message type, and `text` is `null`.
-- The Live Worker reports aggregate content diagnostics (update types, content types, and counts of text/caption/body-less messages). These diagnostics intentionally omit message text, chat IDs, usernames, and file IDs.
+- The one-shot collector reports aggregate content diagnostics (update types, content types, and counts of text/caption/body-less messages). These diagnostics intentionally omit message text, chat IDs, usernames, and file IDs.
 - A diagnostic count of body-less messages means Telegram delivered a media/service update without a text or caption. It does not prove that a separate text comment was delivered; compare the test comment with the incoming update count and Telegram-side delivery conditions.
 
 ## Images
@@ -99,8 +98,8 @@ ChatGPT writes one command JSON file to AgentSharedMemory/temporary/aifriend/com
     }
 
 - Use a unique command ID, preferably tg-<update_id>.
-- Never put private chat data in the public session-trigger Issue.
-- The live worker checks the private queue every few seconds and processes up to 20 queued commands per poll cycle.
+- Never put private chat data in the public control Issue.
+- The command worker runs only after an explicit execution request and processes exactly the referenced private command.
 - Before calling Telegram, it writes a private processing marker. On confirmed delivery it records the assistant reply, writes a sent marker, and removes the queued command.
 - If the worker restarts while a command has a processing marker but no sent marker, it records delivery_unknown and does not resend. Telegram's sendMessage API does not provide an idempotency key, so blind retries could duplicate a reply.
 - Only the allowlisted send_message action is accepted. Additional Telegram operations should be explicitly added and tested.
