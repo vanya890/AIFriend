@@ -58,15 +58,29 @@ export function wasProcessed(state, id) {
 }
 
 export function markProcessed(state, id) {
+  if (state.processed_updates.includes(id)) return;
   state.processed_updates.push(id);
   if (state.processed_updates.length > MAX_PROCESSED) {
     state.processed_updates = state.processed_updates.slice(-MAX_PROCESSED);
   }
 }
 
+/**
+ * Keep one canonical channel-post record per chat/message ID. An edited post
+ * updates the existing record instead of appearing as an unrelated post.
+ */
 export function rememberMessage(state, key, message) {
   const thread = state.posts[key] ||= { messages: [], discussion_chat_id: null, discussion_root_id: null };
-  thread.messages.push(message);
-  if (thread.messages.length > MAX_MESSAGES_PER_POST) thread.messages.splice(0, thread.messages.length - MAX_MESSAGES_PER_POST);
+  const existingIndex = thread.messages.findIndex(item =>
+    item.message_id != null && Number(item.message_id) === Number(message.message_id)
+  );
+  if (existingIndex >= 0) {
+    thread.messages[existingIndex] = { ...thread.messages[existingIndex], ...message };
+  } else {
+    thread.messages.push(message);
+  }
+  if (thread.messages.length > MAX_MESSAGES_PER_POST) {
+    thread.messages.splice(0, thread.messages.length - MAX_MESSAGES_PER_POST);
+  }
   return thread;
 }

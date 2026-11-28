@@ -5,8 +5,9 @@
   "type": "module",
   "scripts": {
     "start": "node src/index.js",
-    "check": "node --check src/index.js && node --check src/telegram.js && node --check src/memory.js && node --check src/media.js && node --check src/context.js && node --check src/execute-private-command.js",
-    "test": "node --test"
+    "check": "node --check src/index.js && node --check src/telegram.js && node --check src/memory.js && node --check src/media.js && node --check src/context.js && node --check src/execute-private-command.js && node --check src/commands.js && node --check src/live-worker.js && node --check src/threads.js",
+    "test": "node --test",
+    "live": "node src/live-worker.js"
   },
   "engines": {
     "node": ">=22"

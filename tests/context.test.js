@@ -114,3 +114,32 @@ test("prunes only acknowledged events from the pending queue", async () => {
     await fs.rm(directory, { recursive: true, force: true });
   }
 });
+
+
+test("an edited pending comment replaces the prior revision without creating a duplicate event", async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "aifriend-context-"));
+  try {
+    await appendChatContext(777, {
+      update_id: 100,
+      message_id: 25,
+      text: "first version",
+      event_id: "telegram:777:25"
+    }, { directory, pending: true });
+    await appendChatContext(777, {
+      update_id: 101,
+      message_id: 25,
+      text: "corrected version",
+      edited: true,
+      event_id: "telegram:777:25"
+    }, { directory, pending: true });
+
+    const chat = JSON.parse(await fs.readFile(path.join(directory, "777.json"), "utf8"));
+    assert.equal(chat.messages.length, 1);
+    assert.equal(chat.messages[0].text, "corrected version");
+    assert.equal(chat.pending.length, 1);
+    assert.equal(chat.pending[0].update_id, 101);
+    assert.equal(chat.pending[0].edited, true);
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+});
