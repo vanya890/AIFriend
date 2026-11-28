@@ -187,6 +187,22 @@ export function selectGroqModel({ hasImage = false } = {}) {
   return hasImage ? DEFAULT_VISION_MODEL : DEFAULT_TEXT_MODEL;
 }
 
+function audioFilename(mimeType) {
+  const mime = String(mimeType || "").toLowerCase();
+  return ({
+    "audio/ogg": "voice.ogg",
+    "audio/mpeg": "voice.mp3",
+    "audio/mp3": "voice.mp3",
+    "audio/mp4": "voice.m4a",
+    "audio/x-m4a": "voice.m4a",
+    "audio/wav": "voice.wav",
+    "audio/x-wav": "voice.wav",
+    "audio/flac": "voice.flac",
+    "audio/webm": "voice.webm",
+    "audio/aac": "voice.aac"
+  })[mime] || null;
+}
+
 function normalizeLanguage(language) {
   const value = String(language || "").trim().toLowerCase();
   if (["en", "english"].includes(value)) return "en";
@@ -242,7 +258,8 @@ async function groqRequest(path, options, env) {
 async function transcribeAudio(event, env) {
   const bytes = await downloadTelegramFile(event.media.fileId, env, MAX_AUDIO_BYTES);
   const form = new FormData();
-  const filename = String(event.media.mimeType).includes("ogg") ? "voice.ogg" : "audio.bin";
+  const filename = audioFilename(event.media.mimeType);
+  if (!filename) throw new Error("Unsupported Telegram audio MIME type");
   form.append("file", new Blob([bytes], { type: event.media.mimeType }), filename);
   form.append("model", env.GROQ_STT_MODEL || DEFAULT_STT_MODEL);
   form.append("response_format", "verbose_json");
@@ -695,7 +712,8 @@ export default {
       const authorization = request.headers.get("authorization") || "";
       const suppliedToken = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
       if (!constantTimeEqual(env.ADMIN_SETUP_TOKEN, suppliedToken)) return json({ error: "unauthorized" }, 401);
-      if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_WEBHOOK_SECRET) return json({ error: "telegram_secrets_missing" }, 503);
+      if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_WEBHOOK_SECRET || !env.GROQ_API_KEY ||
+          !env.DB || !env.EVENTS || !env.CHATS) return json({ error: "runtime_secrets_or_bindings_missing" }, 503);
       const registered = await telegramApi(env, "setWebhook", {
         url: new URL("/telegram/webhook", request.url).toString(),
         secret_token: env.TELEGRAM_WEBHOOK_SECRET,
