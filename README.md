@@ -26,7 +26,7 @@ GitHub Actions is a transport/runtime layer. It does not generate replies or wak
 - Create a bot with @BotFather and store its token as Actions secret TELEGRAM_BOT_TOKEN.
 - Add the bot to each target channel as an administrator with permission to post messages.
 - Link a discussion group to each channel and add the bot there as an administrator.
-- Disable bot privacy mode in @BotFather if the bot must receive ordinary group messages, not only commands and replies.
+- A bot that is an administrator in the linked discussion group receives ordinary group messages (except messages from other bots), even with privacy mode enabled. Disabling privacy mode is only an alternative when the bot is not an administrator but still needs to read all group messages.
 - A user must open the bot and send /start before the bot can send them private replies.
 
 ## Channel post and discussion correlation
