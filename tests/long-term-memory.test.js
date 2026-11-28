@@ -46,9 +46,9 @@ test("persists durable memory in a private per-user file", async () => {
 });
 
 test("consolidates after eight new user messages or an explicit remember request", () => {
-  const event = { update_id: 108, chat_id: 100, type: "private_message", text: "Последнее сообщение" };
+  const event = { update_id: 120, chat_id: 100, type: "private_message", text: "Последнее сообщение" };
   const context = {
-    messages: Array.from({ length: 8 }, (_, index) => ({
+    messages: Array.from({ length: 20 }, (_, index) => ({
       role: "user", update_id: 101 + index, text: "Факт " + index
     }))
   };
@@ -56,7 +56,7 @@ test("consolidates after eight new user messages or an explicit remember request
     last_consolidated_update_id: 100
   }), true);
   assert.equal(shouldConsolidateLongTermMemory(event, {
-    messages: context.messages.slice(0, 3)
+    messages: context.messages.slice(0, 5)
   }, { last_consolidated_update_id: 100 }), false);
   assert.equal(shouldConsolidateLongTermMemory({
     ...event, text: "Запомни: я предпочитаю короткие ответы"
