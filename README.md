@@ -23,7 +23,7 @@ GitHub Actions is a transport/runtime layer. It does not generate replies or wak
 - Replay comments do not cancel an active Live Worker. A new live-session comment may replace an older running session through the shared concurrency group.
 - Before adding a start comment, ChatGPT checks `temporary/aifriend/runtime/session.json`. If status is active and `expires_at` is in the future, it reuses that session rather than starting another.
 - A manual session can also be started from the Live Telegram Session workflow using `workflow_dispatch`.
-- Legacy `[aifriend-session]` and `[aifriend-replay]` Issues remain supported for migration, but the workflow closes them even if their jobs fail. Do not create new ones.
+- Legacy `[aifriend-session]` and `[aifriend-replay]` Issue triggers have been retired and closed. The workflow no longer reacts to Issue creation. Do not create new ones.
 - The worker is configured for 18 minutes, leaving a safety margin under the 20-minute Actions job timeout.
 ## Required Telegram setup
 
