@@ -49,6 +49,7 @@ export async function collectOnce({ timeoutSeconds = 0 } = {}) {
       chat_type: message.chat.type,
       reply_to_message_id: message.reply_to_message?.message_id || null,
       ...(message.message_thread_id ? { message_thread_id: message.message_thread_id } : {}),
+      ...(options.edited ? { edited: true, edit_date: message.edit_date || null } : {}),
       ...(message.is_automatic_forward && message.forward_origin?.type === "channel" ? {
         forward_origin: {
           channel_id: message.forward_origin.chat.id,
@@ -111,7 +112,8 @@ export async function collectOnce({ timeoutSeconds = 0 } = {}) {
       });
     }
 
-    const message = update.message;
+    const message = update.message || update.edited_message;
+    const editedMessage = Boolean(update.edited_message);
     if (message && !message.from?.is_bot) {
       if (message.is_automatic_forward && message.forward_origin?.type === "channel") {
         // This is the discussion group's copy of the channel post, not a second post
@@ -119,12 +121,16 @@ export async function collectOnce({ timeoutSeconds = 0 } = {}) {
         const channelThread = linkAutomaticForward(state, message);
         await recordIncoming(message, update.update_id, "channel", "discussion_post_link", {
           status: "context_only",
-          channelThread
+          channelThread,
+          edited: editedMessage
         });
       } else if (message.chat.type === "private") {
         // Private message bodies and sender metadata must never be committed to
         // the public AIFriend repository. The private branch is the source of truth.
-        await recordIncoming(message, update.update_id, "user", "private_message", { pending: true });
+        await recordIncoming(message, update.update_id, "user", "private_message", {
+          pending: true,
+          edited: editedMessage
+        });
         state.private_chats = {};
         state.inbox = (state.inbox || []).filter(item =>
           !["private_message", "discussion_message", "discussion_post_link"].includes(item.type)
@@ -138,7 +144,8 @@ export async function collectOnce({ timeoutSeconds = 0 } = {}) {
         // chat context. The public state stores the ID-only thread relationship.
         await recordIncoming(message, update.update_id, "user", "discussion_message", {
           pending: true,
-          channelThread
+          channelThread,
+          edited: editedMessage
         });
         state.discussions[message.chat.id] ||= { title: message.chat.title || null };
         state.discussions[message.chat.id].last_seen_at = new Date().toISOString();

@@ -27,7 +27,7 @@ export async function getUpdates(offset, timeoutSeconds = 0) {
   return telegram("getUpdates", {
     offset,
     timeout,
-    allowed_updates: ["channel_post", "edited_channel_post", "message", "my_chat_member"]
+    allowed_updates: ["channel_post", "edited_channel_post", "message", "edited_message", "my_chat_member"]
   });
 }
 
