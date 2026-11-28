@@ -2,8 +2,8 @@ import fs from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { getUpdates } from "./telegram.js";
 import { loadState, saveState, wasProcessed, markProcessed, rememberMessage } from "./memory.js";
-import { saveTelegramImage } from "./media.js";
-import { appendChatContext, getImageReference, pruneProcessedPending } from "./context.js";
+import { saveTelegramMedia } from "./media.js";
+import { appendChatContext, getMediaReference, pruneProcessedPending } from "./context.js";
 import { channelPostKey, linkAutomaticForward, resolveDiscussionThread } from "./threads.js";
 import { extractMessageContent, summarizeUpdateContent, isIncomingMessage } from "./message-content.js";
 import { persistRawUpdates } from "./raw-updates.js";
@@ -37,8 +37,8 @@ export async function collectOnce({ timeoutSeconds = 0, updatesOverride = null, 
   }
 
   async function recordIncoming(message, updateId, role, type, options = {}) {
-    const mediaReference = getImageReference(message);
-    const media = mediaReference ? await saveTelegramImage(message, message.chat) : null;
+    const mediaReference = getMediaReference(message);
+    const media = mediaReference ? await saveTelegramMedia(message, message.chat) : null;
     const content = extractMessageContent(message);
     await appendChatContext(message.chat.id, {
       role,
