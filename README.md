@@ -15,12 +15,16 @@ GitHub Actions is a transport/runtime layer. It does not generate replies or wak
 
 ## Starting a session
 
-- ChatGPT starts a session by creating an Issue titled [aifriend-session] Start with the fixed, non-private body {"action":"start_live_session"}. This Issue is only a trigger; it must never contain a chat ID, user message, image, or reply.
-- A manual session can also be started from the Live Telegram Session workflow using workflow_dispatch.
-- The trigger Issue is closed automatically after the session finishes.
-- Before creating a trigger, ChatGPT checks temporary/aifriend/runtime/session.json. If status is active and expires_at is in the future, it reuses the active session.
+- Use the single permanent control Issue: https://github.com/vanya890/AIFriend/issues/32, titled `[aifriend-control] Telegram Session Control`.
+- Never create a new `[aifriend-session]` or `[aifriend-replay]` Issue for routine control.
+- To start a Live Worker, add a comment to Issue #32 containing exactly this compact JSON: `{"action":"start_live_session"}`.
+- To replay archived updates, add a comment to the same Issue, for example: `{"action":"replay_archived_updates","update_ids":[380080422]}`.
+- Only comments by `vanya890` on this exact Issue trigger runs. The control Issue itself stays open; comments provide the command history and Actions provides run history.
+- Replay comments do not cancel an active Live Worker. A new live-session comment may replace an older running session through the shared concurrency group.
+- Before adding a start comment, ChatGPT checks `temporary/aifriend/runtime/session.json`. If status is active and `expires_at` is in the future, it reuses that session rather than starting another.
+- A manual session can also be started from the Live Telegram Session workflow using `workflow_dispatch`.
+- Legacy `[aifriend-session]` and `[aifriend-replay]` Issues remain supported for migration, but the workflow closes them even if their jobs fail. Do not create new ones.
 - The worker is configured for 18 minutes, leaving a safety margin under the 20-minute Actions job timeout.
-
 ## Required Telegram setup
 
 - Create a bot with @BotFather and store its token as Actions secret TELEGRAM_BOT_TOKEN.
