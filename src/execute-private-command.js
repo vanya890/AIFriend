@@ -105,6 +105,7 @@ try {
       reason: error.message,
       recorded_at: new Date().toISOString()
     });
+    await removeIfExists(commandPath);
     console.log(JSON.stringify({ status: "rejected", command_id: commandId }));
     process.exit(0);
   }
