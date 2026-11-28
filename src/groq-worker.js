@@ -487,7 +487,7 @@ export async function generateSpeechFile(text, directory, language, options = {}
   const mp3Path = path.join(directory, stem + ".mp3");
   await fs.writeFile(wavPath, bytes);
   try {
-    await runFfmpeg([
+    await (options.runFfmpeg || runFfmpeg)([
       "-hide_banner", "-loglevel", "error", "-y", "-i", wavPath,
       "-map_metadata", "-1", "-vn", "-ac", "1", "-ar", "24000",
       "-c:a", "libmp3lame", "-b:a", "64k", mp3Path
@@ -611,13 +611,17 @@ export async function prepareGroqCommands(options = {}) {
         stats.transcribed++;
       }
 
-      if (typeof event.text !== "string" && typeof event.audio_transcript !== "string" &&
-          !event.media && !event.audio_transcript) {
+      const mediaParts = await buildMediaParts(event, mediaDirectory);
+      const hasText = typeof event.text === "string" && event.text.trim().length > 0;
+      const hasTranscript = typeof event.audio_transcript === "string" && event.audio_transcript.trim().length > 0;
+      const hasUsableImage = ["photo", "document", "video"].includes(event.media?.media_type) &&
+        event.media?.status === "available" && mediaParts.length > 0;
+      if (!hasText && !hasTranscript && !hasUsableImage) {
+        await markIgnored(commandDirectory, commandId, "No readable text, transcript, or available visual input.");
         stats.ignored++;
         continue;
       }
 
-      const mediaParts = await buildMediaParts(event, mediaDirectory);
       const model = mediaParts.length ? visionModel : textModel;
       let memory = await loadLongTermMemory(event, { directory: memoryDirectory });
       memory = await maybeConsolidateMemory(event, chat, memory, {
