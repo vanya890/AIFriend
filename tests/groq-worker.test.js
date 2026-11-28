@@ -37,6 +37,9 @@ test("only private messages and group discussion comments enter Groq processing"
     sender: { display_name: "Channel", sender_chat: { type: "channel" } }
   })), false);
   assert.equal(isEligibleGroqEvent(privateEvent({
+    sender: { display_name: "Anonymous admin", sender_chat: { type: "supergroup" } }
+  })), false);
+  assert.equal(isEligibleGroqEvent(privateEvent({
     sender: { display_name: "Bot", is_bot: true }
   })), false);
 });
