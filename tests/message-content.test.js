@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { extractMessageContent, summarizeUpdateContent } from "../src/message-content.js";
+import { extractMessageContent, summarizeUpdateContent, isIncomingMessage } from "../src/message-content.js";
 
 test("preserves a Telegram text message exactly", () => {
   assert.deepEqual(extractMessageContent({ text: "тест коммент", entities: [{ type: "bold", offset: 0, length: 4 }] }), {
@@ -52,4 +52,33 @@ test("summarizes update diagnostics without exposing message bodies or chat iden
   });
   assert.equal(JSON.stringify(result).includes("secret comment"), false);
   assert.equal(JSON.stringify(result).includes("-100"), false);
+});
+
+
+test("accepts anonymous channel-authored messages in discussion threads", () => {
+  assert.equal(isIncomingMessage({
+    from: { id: 136817688, is_bot: true, username: "Channel_Bot" },
+    sender_chat: { id: -1002025597419, type: "channel", title: "Test channel" },
+    chat: { id: -1003167126457, type: "supergroup" },
+    message_thread_id: 1316,
+    text: "Тест 7"
+  }), true);
+});
+
+test("continues filtering ordinary bot messages", () => {
+  assert.equal(isIncomingMessage({
+    from: { id: 123, is_bot: true },
+    chat: { id: -1003167126457, type: "supergroup" },
+    message_thread_id: 1316,
+    text: "bot noise"
+  }), false);
+});
+
+test("does not accept bot messages outside discussion threads as user input", () => {
+  assert.equal(isIncomingMessage({
+    from: { id: 123, is_bot: true },
+    sender_chat: { id: -1002025597419, type: "channel" },
+    chat: { id: 518492624, type: "private" },
+    text: "private bot message"
+  }), false);
 });
