@@ -93,26 +93,29 @@ export function classifyTelegramUpdate(update) {
   const chatId = safeId(message.chat?.id);
   const messageId = Number(message.message_id);
   if (!chatId || !Number.isSafeInteger(messageId) || messageId < 1) return { kind: "ignore", reason: "invalid_message" };
-  if (message.from?.is_bot || message.sender_chat) return { kind: "ignore", reason: "automated_or_anonymous_sender" };
-
   const chatType = String(message.chat?.type || "");
-  const senderId = safeId(message.from?.id);
-  if (!senderId) return { kind: "ignore", reason: "missing_sender" };
-  const senderName = [message.from?.first_name, message.from?.last_name].filter(Boolean).join(" ") ||
-    (message.from?.username ? "@" + message.from.username : "Участник чата");
   const origin = message.forward_origin;
   const automaticChannelRoot = message.is_automatic_forward === true && origin?.type === "channel" &&
     safeId(origin.chat?.id) && Number.isSafeInteger(Number(origin.message_id));
 
+  // Automatic channel forwards are thread roots, not user-authored comments.
+  // Some Telegram variants attribute them to sender_chat, so recognize them first.
   if (automaticChannelRoot && (chatType === "group" || chatType === "supergroup")) {
     return {
       kind: "discussion_root", updateId, chatId, messageId,
       channelId: String(origin.chat.id), channelPostId: Number(origin.message_id),
       threadKey: "channel:" + origin.chat.id + ":" + Number(origin.message_id),
-      chatType, senderId, senderName, text: messageContent(message),
-      replyToMessageId: null, messageThreadId: Number(message.message_thread_id) || null
+      chatType, senderId: null, senderName: message.chat?.title || "Публикация канала",
+      text: messageContent(message), replyToMessageId: null,
+      messageThreadId: Number(message.message_thread_id) || null
     };
   }
+  if (message.from?.is_bot || message.sender_chat) return { kind: "ignore", reason: "automated_or_anonymous_sender" };
+  const senderId = safeId(message.from?.id);
+  if (!senderId) return { kind: "ignore", reason: "missing_sender" };
+  const senderName = [message.from?.first_name, message.from?.last_name].filter(Boolean).join(" ") ||
+    (message.from?.username ? "@" + message.from.username : "Участник чата");
+
   if (chatType === "private") {
     return {
       kind: "message", updateId, chatId, messageId, chatType, threadKey: "private",
@@ -446,10 +449,13 @@ async function processMessageEvent(event, env) {
 
   const memory = await loadMemory(db, event.chatId, event.ownerKey);
   const contextRows = await db.prepare(
-    "SELECT role, sender_name, text, audio_transcript FROM messages WHERE chat_id = ? AND thread_key = ? ORDER BY id DESC LIMIT ?"
+    "SELECT role, sender_name, text, audio_transcript, media_type FROM messages WHERE chat_id = ? AND thread_key = ? ORDER BY id DESC LIMIT ?"
   ).bind(event.chatId, event.threadKey, MAX_CONTEXT_MESSAGES).all();
   const conversation = (contextRows.results || []).reverse().map(row => {
-    const body = String(row.text || row.audio_transcript || "[Сообщение без текста]").slice(0, MAX_CONTEXT_CHARS);
+    const fallback = row.media_type === "video"
+      ? "[Получено видео; кадры для анализа не извлечены.]"
+      : row.media_type === "image" ? "[Изображение приложено.]" : "[Сообщение без текста]";
+    const body = String(row.text || row.audio_transcript || fallback).slice(0, MAX_CONTEXT_CHARS);
     return {
       role: row.role === "assistant" ? "assistant" : "user",
       content: row.role === "assistant" ? body : "[" + String(row.sender_name || "Участник") + "]\n" + body
@@ -580,7 +586,7 @@ async function processTelegramUpdate(update, env) {
 }
 
 async function enqueueWebhookUpdate(update, env) {
-  const message = update?.message || update?.edited_message || update?.channel_post || update?.edited_channel_post;
+  const message = update?.message || update?.edited_message;
   const chat = message?.chat;
   if (!safeId(chat?.id) || !Number.isSafeInteger(Number(update?.update_id))) return { skipped: true };
   const inserted = await env.DB.prepare(
@@ -610,7 +616,7 @@ export class ChatActor {
       "INSERT OR IGNORE INTO pending_updates (update_id, payload, status, attempts, queued_at) VALUES (?, ?, 'queued', 0, ?)",
       Number(update.update_id), JSON.stringify(update), Date.now()
     );
-    await this.ctx.storage.setAlarm(Date.now() + 250);
+    await this.ctx.storage.setAlarm(Date.now() + 1000);
     return { queued: true };
   }
 
