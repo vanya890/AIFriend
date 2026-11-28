@@ -52,7 +52,7 @@ export async function sendMessage(chatId, text, replyToMessageId = null) {
 export async function sendVoice(chatId, voicePath, caption = "", replyToMessageId = null, options = {}) {
   const directory = path.resolve(options.directory || process.env.AIFRIEND_MEDIA_DIR || "/tmp/aifriend-media");
   const filename = path.basename(String(voicePath || ""));
-  if (!filename || filename !== voicePath || !/\\\\.(ogg|mp3)$/i.test(filename)) {
+  if (!filename || filename !== voicePath || !/\.(ogg|mp3)$/i.test(filename)) {
     throw new Error("Voice path must be a local .ogg or .mp3 filename");
   }
   const filePath = path.resolve(directory, filename);
