@@ -60,6 +60,7 @@ export async function collectOnce({ timeoutSeconds = 0, updatesOverride = null, 
       ...(options.channelThread ? { channel_thread: options.channelThread } : {}),
       sender: {
         user_id: message.sender_chat ? null : (message.from?.id || null),
+        is_bot: Boolean(message.from?.is_bot),
         username: message.sender_chat?.username || message.from?.username || null,
         display_name: message.sender_chat?.title || [message.from?.first_name, message.from?.last_name].filter(Boolean).join(" ") || message.chat.title || null,
         ...(message.sender_chat ? { sender_chat: {

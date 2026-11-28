@@ -1,15 +1,28 @@
 # AIFriend: ChatGPT request-based and manual-operation protocol
 
-Use the current ChatGPT model as the only reasoning and vision layer. Do not call OpenAI API, do not create another LLM, and do not move AI inference into GitHub Actions.
+Use Groq as AIFriend's primary automatic language-model provider inside one-shot GitHub Actions. Keep ChatGPT available for manual advanced reasoning and vision work. Do not call the OpenAI API: ChatGPT is used through the current ChatGPT session, not through an API key.
 
 ## Operating model
 
 - AIFriend uses one-shot GitHub Actions workers. No worker runs continuously, polls in the background, or starts on a timer.
 - A collector run is started only after an explicit request. It calls Telegram `getUpdates` with `timeout=0`, persists the updates currently available to the bot, uploads temporary images, and exits.
-- ChatGPT is the only reasoning and vision layer. It reads the stored updates, checks relevant context and images, and decides what to answer.
-- For each intended reply, ChatGPT creates one command file in the private runtime and explicitly triggers a separate one-shot command worker.
-- Archived update replay is also a one-shot request. GitHub Actions does not generate replies or wake ChatGPT.
+- When `GROQ_API_KEY` is configured, Groq processes pending Telegram messages after each explicit collection request and prepares automatic replies through the private command pipeline.
+- ChatGPT remains available for manual advanced reasoning, full visual analysis, reviewing Groq answers, and sending manually prepared replies through a separate one-shot command worker.
+- Archived update replay is also a one-shot request. GitHub Actions may generate replies with Groq, but never wakes ChatGPT.
 - If no collection request is made, AIFriend does not poll Telegram. Do not describe the bot as continuously listening or autonomously replying.
+
+## Groq as the primary automatic reply engine
+
+- The collector invokes `src/groq-worker.js` after saving updates when the Actions secret `GROQ_API_KEY` is present.
+- Groq is accessed through the OpenAI-compatible Chat Completions endpoint `https://api.groq.com/openai/v1/chat/completions`. No SDK dependency is required.
+- Default text model: `openai/gpt-oss-120b`. Default visual model: `qwen/qwen3.8-27b`. Optional repository Actions variables `GROQ_MODEL` and `GROQ_VISION_MODEL` override these defaults.
+- The worker considers up to ten pending events per collection. It handles private messages and discussion comments, skips channel-authored messages and messages already answered, and lets the model return `NO_REPLY` when a group response is not warranted.
+- For photos, the worker sends the stored image as a data URL. For videos, it sends up to three representative extracted frames in chronological order. It does not claim to inspect media files that are not present in the current runner.
+- Generated replies use command IDs `tg-<update_id>` and the existing private queue. The worker persists queued commands, persists processing claims before sending, then persists confirmed or uncertain delivery results. A failed or uncertain send is never blindly retried.
+- If the key is absent, Groq automation is skipped without stopping collection. Messages remain available to ChatGPT. If a Groq API request fails, that event remains pending for a later collection; the worker does not print message text or the API key to Actions logs.
+- ChatGPT capabilities remain manual and intact: ChatGPT can read the same private chat context, inspect the one-day media artifacts, perform deeper analysis, and send a manually prepared command. It is not an automatic fallback for Groq API failures because the ChatGPT session is not callable as an API from Actions.
+
+To configure Groq, add `GROQ_API_KEY` under **Repository Settings → Secrets and variables → Actions → New repository secret**. Never paste the key into chat, an Issue, a commit, or a workflow variable.
 
 ## Repositories and data ownership
 
@@ -67,6 +80,8 @@ At each ChatGPT execution, read:
 - GitHub Actions artifacts named telegram-media-<run_id> for available images.
 
 Select public and private pending events whose update_id is not present in processed.json.update_ids. Process them chronologically and keep each event isolated to its chat or discussion thread.
+
+Groq automatic replies use the same command ID format `tg-<update_id>` as manual ChatGPT replies. Before composing a reply, inspect `commands/sent/`, `commands/processing/`, `commands/failed/`, `commands/ignored/`, and the queued command file. A sent marker means the event has already received a bot response: ChatGPT may still analyze it, but must not send a duplicate. A `NO_REPLY` marker records Groq's decision not to answer and does not prevent ChatGPT from handling the event manually when explicitly asked.
 
 ## Interpreting Telegram message content
 

@@ -1,16 +1,16 @@
 # AIFriend
 
-Telegram ↔ ChatGPT bridge. No OpenAI API and no model runs inside GitHub Actions.
+Telegram AI assistant: Groq powers automatic replies, while ChatGPT remains available for manual advanced reasoning and visual analysis. All GitHub Actions workers are one-shot.
 
 ## Architecture
 
 1. AIFriend uses **one-shot GitHub Actions workers only**. There is no long-running process, continuous poller, or scheduled Telegram collection.
 2. The collector calls Telegram `getUpdates` with `timeout=0`, persists currently available updates and then exits.
-3. ChatGPT is the only reasoning and vision layer. It reads pending events, inspects available image artifacts, and decides whether a reply is needed.
-4. Sending a reply is a separate one-shot Actions run. ChatGPT writes the command JSON to the private runtime and explicitly requests its execution.
-5. Archived updates can be replayed by a separate one-shot request. Actions never generates replies or wakes ChatGPT.
+3. When `GROQ_API_KEY` is configured, Groq processes pending private messages and discussion comments, including available images and representative video frames. Generated replies use the existing private command, claim, and send pipeline.
+4. ChatGPT remains available for manual advanced reasoning, full visual analysis, reviewing Groq responses, and sending manually prepared replies. ChatGPT is not an automatic API fallback.
+5. Archived updates can be replayed by a separate one-shot request. Groq only runs as part of an explicitly requested collection; it does not wake itself or poll Telegram in the background.
 
-A worker runs only after an explicit request. If nobody requests collection, AIFriend does not poll Telegram in the background. Telegram messages remain available to the next requested collection while Telegram retains them for the bot.
+A worker runs only after an explicit request. If nobody requests collection, AIFriend does not poll Telegram in the background. Without `GROQ_API_KEY`, collection still works and the messages remain available for ChatGPT manual processing.
 
 ## Requesting a worker
 
@@ -52,6 +52,8 @@ Telegram Bot API does not expose a method for listing or reading old chat histor
 - Create a fine-grained personal access token for vanya890/AgentSharedMemory only, with Contents: Read and write permission.
 - Add it to AIFriend repository secrets as AGENT_SHARED_MEMORY_TOKEN.
 - Add TELEGRAM_BOT_TOKEN as an Actions secret.
+- Store `GROQ_API_KEY` as a repository Actions secret to enable Groq automatic replies. Never put the key in source files, Issues, workflow inputs, or logs.
+- Optional Actions variables: `GROQ_MODEL` (default `openai/gpt-oss-120b`) and `GROQ_VISION_MODEL` (default `qwen/qwen3.8-27b`).
 
 The shared-memory token is used only by checkout/push operations against the private runtime branch. Never place it in source files, Issues, workflow inputs, or logs.
 
