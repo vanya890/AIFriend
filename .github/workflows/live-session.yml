@@ -10,20 +10,15 @@ permissions:
 # The old Live Worker owns this concurrency group. A stop request enters the
 # same group with cancel-in-progress=true, cancelling the active long session.
 concurrency:
+  # Any new control-issue comment replaces leftover runs from the retired
+  # Live Worker group. No live job exists in this workflow anymore.
   group: >-
     ${{ (
       github.event.issue.number == 32 &&
       github.event.issue.title == '[aifriend-control] Telegram Session Control' &&
-      github.event.issue.user.login == 'vanya890' &&
-      github.event.comment.user.login == 'vanya890' &&
-      contains(github.event.comment.body, '"action":"stop_live_session"')
+      github.event.issue.user.login == 'vanya890'
     ) && 'aifriend-live-session' || format('aifriend-stop-ignored-{0}', github.run_id) }}
-  cancel-in-progress: >-
-    ${{ github.event.issue.number == 32 &&
-        github.event.issue.title == '[aifriend-control] Telegram Session Control' &&
-        github.event.issue.user.login == 'vanya890' &&
-        github.event.comment.user.login == 'vanya890' &&
-        contains(github.event.comment.body, '"action":"stop_live_session"') }}
+  cancel-in-progress: true
 
 jobs:
   stop_legacy:
