@@ -77,13 +77,15 @@ Private messages, linked discussion-group message bodies, sender metadata, file 
 - The one-shot collector reports aggregate content diagnostics (update types, content types, and counts of text/caption/body-less messages). These diagnostics intentionally omit message text, chat IDs, usernames, and file IDs.
 - A diagnostic count of body-less messages means Telegram delivered a media/service update without a text or caption. It does not prove that a separate text comment was delivered; compare the test comment with the incoming update count and Telegram-side delivery conditions.
 
-## Images
+## Images and videos
 
-- Images are downloaded into a temporary directory and uploaded as GitHub Actions artifacts named telegram-media-<run_id> with one-day retention.
-- Supported images: Telegram photos and image documents in JPEG, PNG, GIF, or WebP, up to 8 MiB.
-- The private context retains Telegram file_id for identification. This version relies on the one-day Actions artifact for visual access; it does not yet include a command to re-download old images from Telegram. Never construct or expose a tokenized Telegram file URL.
-- Do not claim an image was analyzed unless the actual image was loaded into the model's visual context.
-- Durable image descriptions belong in the separate private media-memory file, never in the public shared memory.
+- Telegram photos and image documents (JPEG, PNG, GIF, WebP) are downloaded up to 8 MiB.
+- Telegram videos, video notes, animations, and video documents (MP4, WebM, MOV, MKV) are downloaded up to 20 MiB.
+- Videos are kept as original files and passed through FFmpeg. Up to eight representative frames are extracted at one frame per second and scaled to at most 1280 pixels wide for visual analysis.
+- Originals and extracted frames are uploaded together as `telegram-media-<run_id>` Actions artifacts with one-day retention. Private chat context stores only artifact metadata and file names.
+- FFmpeg is installed by the one-shot collector workflow. If extraction fails, collection fails before the Telegram offset is committed, so the update can be collected again.
+- Never construct or expose a tokenized Telegram download URL. Do not claim media was analyzed unless the actual image or extracted video frames were loaded into the model's visual context.
+- Durable visual descriptions belong in the separate private media-memory file, never in the public shared memory.
 
 ## Private command queue and delivery safety
 
