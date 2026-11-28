@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/private-message-tests.yml"
+      - ".github/workflows/telegram-agent.yml"
       - ".github/workflows/live-session.yml"
       - "src/**"
       - "tests/**"
