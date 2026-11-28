@@ -69,6 +69,10 @@ export async function appendChatContext(chatIdInput, entry, options = {}) {
     if (pendingIndex >= 0) chat.pending[pendingIndex] = normalized;
     else chat.pending.push(normalized);
     chat.pending = chat.pending.slice(-MAX_PENDING);
+  } else {
+    // A message can be reclassified as context-only (for example, a Telegram
+    // automatic channel forward). Remove an earlier pending copy of that event.
+    chat.pending = chat.pending.filter(item => item.event_id !== normalized.event_id);
   }
 
   chat.updated_at = new Date().toISOString();
