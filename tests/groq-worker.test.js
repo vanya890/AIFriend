@@ -8,6 +8,10 @@ import {
   buildMediaParts,
   callGroq,
   transcribeAudioFile,
+  isAudioTranslationRequested,
+  isCompoundRequest,
+  isDeepCompoundRequest,
+  selectGroqModel,
   generateSpeechFile,
   SYSTEM_PROMPT,
   hasReplyToMessage,
@@ -141,6 +145,7 @@ test("calls the OpenAI-compatible Groq Chat Completions endpoint", async () => {
   assert.equal(request.url, "https://api.groq.com/openai/v1/chat/completions");
   assert.equal(request.options.headers.authorization, "Bearer test-secret");
   assert.equal(JSON.parse(request.options.body).model, "openai/gpt-oss-120b");
+  assert.equal(JSON.parse(request.options.body).temperature, 0.7);
 });
 
 test("prepares a private send command and does not generate it twice", async () => {
@@ -312,6 +317,48 @@ test("uses Groq Whisper Turbo to transcribe stored Telegram voice messages", asy
   }
 });
 
+test("routes on-demand searches and calculations through Groq Compound", () => {
+  assert.equal(isCompoundRequest("/search current Groq models"), true);
+  assert.equal(isDeepCompoundRequest("/research compare several providers"), true);
+  assert.equal(selectGroqModel({ requestText: "/search current Groq models" }), "groq/compound-mini");
+  assert.equal(selectGroqModel({ requestText: "/research compare several providers" }), "groq/compound");
+  assert.equal(selectGroqModel({ requestText: "hello" }), "openai/gpt-oss-20b");
+});
+
+test("detects explicit English translation requests for audio captions", () => {
+  assert.equal(isAudioTranslationRequested("/translate"), true);
+  assert.equal(isAudioTranslationRequested("Переведи на английский"), true);
+  assert.equal(isAudioTranslationRequested("Переведи это аудио"), true);
+  assert.equal(isAudioTranslationRequested("Привет, как дела?"), false);
+});
+
+test("uses Groq audio translations endpoint only when explicitly requested", async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "aifriend-groq-translate-"));
+  try {
+    await fs.writeFile(path.join(directory, "voice.ogg"), Buffer.from("fake-ogg-audio"));
+    let request;
+    const result = await transcribeAudioFile({
+      media: { status: "available", media_type: "audio", path: "voice.ogg", mime_type: "audio/ogg" }
+    }, directory, {
+      apiKey: "test-secret",
+      translateToEnglish: true,
+      fetchImpl: async (url, options) => {
+        request = { url, options };
+        return { ok: true, async json() { return { text: "Hello from the voice message." }; } };
+      }
+    });
+    assert.equal(request.url, "https://api.groq.com/openai/v1/audio/translations");
+    assert.equal(request.options.body.get("model"), "whisper-large-v3");
+    assert.equal(request.options.body.get("language"), "en");
+    assert.equal(request.options.body.get("response_format"), "json");
+    assert.equal(result.text, "Hello from the voice message.");
+    assert.equal(result.language, "en");
+    assert.equal(result.translated, true);
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("Groq TTS is not called for Russian because Orpheus does not support it", async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "aifriend-groq-tts-"));
   try {
@@ -353,6 +400,7 @@ test("uses Groq Orpheus TTS for short English voice replies and creates Telegram
     const payload = JSON.parse(request.options.body);
     assert.equal(payload.model, "canopylabs/orpheus-v1-english");
     assert.equal(payload.voice, "autumn");
+    assert.equal(payload.input, "[sarcastic] You again? Fine, hello.");
     assert.equal(payload.response_format, "wav");
     assert.equal(result.filename, "layla-tg-502.mp3");
     await fs.access(path.join(directory, result.filename));
@@ -361,14 +409,20 @@ test("uses Groq Orpheus TTS for short English voice replies and creates Telegram
   }
 });
 
-test("uses Layla's persona and can include compact long-term memory in the prompt", () => {
-  const event = privateEvent();
+test("uses Layla's persona and injects only relevant long-term facts", () => {
+  const event = privateEvent({ text: "Расскажи о робототехнике" });
   const messages = buildGroqMessages({ messages: [event] }, event, [], {
     summary: "Собеседник предпочитает русский язык.",
-    facts: [{ key: "language", value: "Русский" }]
+    facts: [
+      { key: "language", value: "Русский" },
+      { key: "games", value: "Любит Skyrim" },
+      { key: "robotics", value: "Разрабатывает робототехнику" }
+    ]
   });
   assert.match(SYSTEM_PROMPT, /Layla/);
   assert.match(SYSTEM_PROMPT, /цундере/iu);
   assert.match(messages[0].content, /Собеседник предпочитает русский язык/);
   assert.match(messages[0].content, /ДОЛГОВРЕМЕННАЯ ПАМЯТЬ/);
+  assert.match(messages[0].content, /robotics: Разрабатывает робототехнику/);
+  assert.doesNotMatch(messages[0].content, /games: Любит Skyrim/);
 });

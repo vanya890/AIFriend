@@ -9,17 +9,39 @@ import {
   shouldConsolidateLongTermMemory,
   buildMemoryConsolidationMessages,
   mergeLongTermMemory,
-  parseMemoryUpdate
+  parseMemoryUpdate,
+  isExplicitMemoryClear
 } from "./long-term-memory.js";
 
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 const GROQ_STT_URL = "https://api.groq.com/openai/v1/audio/transcriptions";
+const GROQ_STT_TRANSLATION_URL = "https://api.groq.com/openai/v1/audio/translations";
 const GROQ_TTS_URL = "https://api.groq.com/openai/v1/audio/speech";
 const DEFAULT_STT_MODEL = "whisper-large-v3-turbo";
+const DEFAULT_STT_TRANSLATION_MODEL = "whisper-large-v3";
 const DEFAULT_TTS_ENGLISH_MODEL = "canopylabs/orpheus-v1-english";
 const DEFAULT_TTS_ARABIC_MODEL = "canopylabs/orpheus-arabic-saudi";
-const DEFAULT_TEXT_MODEL = "openai/gpt-oss-120b";
+const DEFAULT_TEXT_MODEL = "openai/gpt-oss-20b";
 const DEFAULT_VISION_MODEL = "qwen/qwen3.8-27b";
+const DEFAULT_COMPOUND_MODEL = "groq/compound-mini";
+const DEFAULT_DEEP_RESEARCH_MODEL = "groq/compound";
+
+export function isCompoundRequest(text) {
+  const value = String(text || "");
+  return /(?:^\/(?:search|research|calc|calculate|вычисли|найди)(?:@\w+)?(?:\s|$)|(?:найди|поищи)\s+(?:эту\s+)?(?:информацию\s+)?в\s+интернете|актуальн(?:ая|ые|ую)\s+(?:информац|новост|цен|курс)|\b(?:сегодня|сейчас|latest|current)\b.{0,80}\b(?:новост|цен|курс|погод|статус)|(?:посчитай|вычисли|рассчитай)\b.{0,80}(?:точно|пошагово|интеграл|корень|площадь|объ[её]м|матриц|процент|сложн))/iu.test(value);
+}
+
+export function isDeepCompoundRequest(text) {
+  return /(?:^\/research(?:@\w+)?(?:\s|$)|глубок(?:ое|ий|ую)\s+(?:исследование|анализ)|сравни\s+(?:несколько|разные)\s+источники|исследуй\s+подробно)/iu.test(String(text || ""));
+}
+
+export function selectGroqModel({ hasImage = false, requestText = "", env = {} } = {}) {
+  if (hasImage) return env.GROQ_VISION_MODEL || DEFAULT_VISION_MODEL;
+  if (isDeepCompoundRequest(requestText)) return env.GROQ_DEEP_RESEARCH_MODEL || DEFAULT_DEEP_RESEARCH_MODEL;
+  if (isCompoundRequest(requestText)) return env.GROQ_COMPOUND_MODEL || DEFAULT_COMPOUND_MODEL;
+  return env.GROQ_MODEL || DEFAULT_TEXT_MODEL;
+}
+
 const MAX_EVENTS_PER_RUN = 10;
 const MAX_CONTEXT_MESSAGES = 12;
 const MAX_MEDIA_CONTEXT_MESSAGES = 6;
@@ -266,7 +288,7 @@ export function buildGroqMessages(context, event, mediaParts = [], memory = null
     (Number(item.message_id) === Number(event.message_id) &&
      Number(item.update_id) === Number(event.update_id));
   return [
-    { role: "system", content: SYSTEM_PROMPT + formatLongTermMemory(memory) },
+    { role: "system", content: SYSTEM_PROMPT + formatLongTermMemory(memory, event.text || event.audio_transcript || "") },
     ...entries
       .filter(item => item && (
         typeof item.text === "string" ||
@@ -306,7 +328,7 @@ export async function callGroq(messages, options = {}) {
   const request = {
     model,
     messages,
-    temperature: 0.7,
+    temperature: options.temperature ?? 0.7,
     max_completion_tokens: options.maxCompletionTokens || 2048
   };
   if (options.jsonMode) request.response_format = { type: "json_object" };
@@ -372,6 +394,10 @@ function normalizeLanguage(language) {
   return value.split("-")[0] || null;
 }
 
+export function isAudioTranslationRequested(text) {
+  return /(?:^\/translate(?:@\w+)?(?:\s|$)|^\/переведи(?:@\w+)?(?:\s|$)|(?:переведи|translate)\s+(?:это\s+)?(?:аудио|голосовое|voice|audio)|переведи\s+(?:это\s+)?на\s+английский|translate\s+to\s+english)/iu.test(String(text || ""));
+}
+
 function audioMimeType(filename, preferred) {
   if (typeof preferred === "string" && /^audio\/[a-z0-9.+-]+$/i.test(preferred)) return preferred;
   const extension = path.extname(filename).toLowerCase();
@@ -399,33 +425,39 @@ export async function transcribeAudioFile(event, mediaDirectory, options = {}) {
   const bytes = await fs.readFile(target);
   const apiKey = options.apiKey || process.env.GROQ_API_KEY;
   if (!apiKey) throw new Error("Missing GROQ_API_KEY");
-  const model = options.model || process.env.GROQ_STT_MODEL || DEFAULT_STT_MODEL;
+  const translateToEnglish = options.translateToEnglish === true;
+  const configuredTranslationModel = options.translationModel || process.env.GROQ_STT_TRANSLATION_MODEL;
+  const model = translateToEnglish
+    ? (configuredTranslationModel === DEFAULT_STT_TRANSLATION_MODEL ? configuredTranslationModel : DEFAULT_STT_TRANSLATION_MODEL)
+    : (options.model || process.env.GROQ_STT_MODEL || DEFAULT_STT_MODEL);
   const fetchImpl = options.fetchImpl || fetch;
   const form = new FormData();
   form.append("file", new Blob([bytes], { type: mimeType }), media.path);
   form.append("model", model);
-  form.append("response_format", "verbose_json");
+  form.append("response_format", translateToEnglish ? "json" : "verbose_json");
   form.append("temperature", "0");
   const prompt = options.prompt || process.env.GROQ_STT_PROMPT;
   if (prompt) form.append("prompt", prompt);
-  const language = options.language || process.env.GROQ_STT_LANGUAGE;
+  const language = translateToEnglish ? "en" : (options.language || process.env.GROQ_STT_LANGUAGE);
   if (language) form.append("language", language);
 
-  const response = await fetchImpl(GROQ_STT_URL, {
+  const endpoint = translateToEnglish ? GROQ_STT_TRANSLATION_URL : GROQ_STT_URL;
+  const response = await fetchImpl(endpoint, {
     method: "POST",
     headers: { authorization: `Bearer ${apiKey}` },
     body: form,
     signal: AbortSignal.timeout(90_000)
   });
-  if (!response.ok) throw new Error(`Groq transcription API returned HTTP ${response.status}`);
+  if (!response.ok) throw new Error(`Groq audio ${translateToEnglish ? "translation" : "transcription"} API returned HTTP ${response.status}`);
   const payload = await response.json();
   const text = typeof payload?.text === "string" ? payload.text.trim() : "";
   if (!text) throw new Error("Groq returned an empty audio transcription");
   return {
     text,
-    language: normalizeLanguage(payload.language),
+    language: translateToEnglish ? "en" : normalizeLanguage(payload.language),
     duration: Number.isFinite(Number(payload.duration)) ? Number(payload.duration) : null,
-    model
+    model,
+    translated: translateToEnglish
   };
 }
 
@@ -448,16 +480,16 @@ export async function generateSpeechFile(text, directory, language, options = {}
       typeof text !== "string" || !text.trim() ||
       text.length > MAX_TTS_INPUT_CHARS) return null;
 
-  const model = options.model || process.env.GROQ_TTS_MODEL ||
-    (supportedLanguage === "ar" ? DEFAULT_TTS_ARABIC_MODEL : DEFAULT_TTS_ENGLISH_MODEL);
+  const suffix = supportedLanguage === "ar" ? "ARABIC" : "ENGLISH";
   const expectedModel = supportedLanguage === "ar" ? DEFAULT_TTS_ARABIC_MODEL : DEFAULT_TTS_ENGLISH_MODEL;
-  if (model !== expectedModel) return null;
-  const voice = options.voice || process.env.GROQ_TTS_VOICE ||
-    (supportedLanguage === "ar" ? "lulwa" : "autumn");
+  const configuredModel = options.model || process.env["GROQ_TTS_" + suffix + "_MODEL"] || process.env.GROQ_TTS_MODEL;
+  const model = configuredModel === expectedModel ? configuredModel : expectedModel;
   const voices = supportedLanguage === "ar"
     ? ["abdullah", "fahad", "sultan", "lulwa", "noura", "aisha"]
     : ["autumn", "diana", "hannah", "austin", "daniel", "troy"];
-  if (!voices.includes(voice)) return null;
+  const defaultVoice = supportedLanguage === "ar" ? "lulwa" : "autumn";
+  const configuredVoice = options.voice || process.env["GROQ_TTS_" + suffix + "_VOICE"] || process.env.GROQ_TTS_VOICE;
+  const voice = voices.includes(configuredVoice) ? configuredVoice : defaultVoice;
 
   const apiKey = options.apiKey || process.env.GROQ_API_KEY;
   if (!apiKey) throw new Error("Missing GROQ_API_KEY");
@@ -508,6 +540,7 @@ async function persistTranscription(chat, event, transcript, filename) {
   const updatedEvent = {
     ...event,
     audio_transcript: transcript.text,
+    audio_translation: transcript.translated === true,
     transcription_language: transcript.language,
     transcription_model: transcript.model,
     transcribed_at: new Date().toISOString()
@@ -524,6 +557,11 @@ async function persistTranscription(chat, event, transcript, filename) {
 
 async function maybeConsolidateMemory(event, chat, memory, options) {
   if (!shouldConsolidateLongTermMemory(event, chat, memory)) return memory;
+  if (isExplicitMemoryClear(event)) {
+    const cleared = mergeLongTermMemory(memory, { clear_memory: true }, event);
+    await saveLongTermMemory(event, cleared, { directory: options.memoryDirectory });
+    return cleared;
+  }
   try {
     const messages = buildMemoryConsolidationMessages(event, chat, memory);
     const raw = await callGroq(messages, {
@@ -576,7 +614,7 @@ export async function prepareGroqCommands(options = {}) {
   candidates.sort((a, b) => Number(a.event.update_id) - Number(b.event.update_id));
 
   const commandIds = [];
-  const stats = { considered: 0, prepared: 0, ignored: 0, failed: 0, deferred: 0, transcribed: 0, spoken: 0, memories_updated: 0 };
+  const stats = { considered: 0, prepared: 0, ignored: 0, failed: 0, deferred: 0, transcribed: 0, translated: 0, spoken: 0, memories_updated: 0 };
   for (const candidate of candidates) {
     if (stats.considered >= maxEvents) {
       stats.deferred++;
@@ -602,13 +640,16 @@ export async function prepareGroqCommands(options = {}) {
     try {
       if (event.media?.media_type === "audio" && event.media?.status === "available" &&
           !event.audio_transcript) {
+        const translateToEnglish = isAudioTranslationRequested(event.text);
         const transcript = await transcribeAudioFile(event, mediaDirectory, {
           apiKey,
           model: sttModel,
+          translateToEnglish,
           fetchImpl
         });
         event = await persistTranscription(chat, event, transcript, chatPath);
-        stats.transcribed++;
+        if (transcript.translated) stats.translated++;
+        else stats.transcribed++;
       }
 
       const mediaParts = await buildMediaParts(event, mediaDirectory);
@@ -622,13 +663,24 @@ export async function prepareGroqCommands(options = {}) {
         continue;
       }
 
-      const model = mediaParts.length ? visionModel : textModel;
+      const model = selectGroqModel({
+        hasImage: mediaParts.length > 0,
+        requestText: event.text || "",
+        env: {
+          GROQ_MODEL: textModel,
+          GROQ_VISION_MODEL: visionModel,
+          GROQ_COMPOUND_MODEL: process.env.GROQ_COMPOUND_MODEL || DEFAULT_COMPOUND_MODEL,
+          GROQ_DEEP_RESEARCH_MODEL: process.env.GROQ_DEEP_RESEARCH_MODEL || DEFAULT_DEEP_RESEARCH_MODEL
+        }
+      });
       let memory = await loadLongTermMemory(event, { directory: memoryDirectory });
       memory = await maybeConsolidateMemory(event, chat, memory, {
         apiKey, textModel, fetchImpl, memoryDirectory
       });
       const messages = buildGroqMessages(chat, event, mediaParts, memory);
-      const completion = await callGroq(messages, { apiKey, model, fetchImpl });
+      const completion = event.audio_translation
+        ? "Перевод на английский:\n" + event.audio_transcript
+        : await callGroq(messages, { apiKey, model, fetchImpl });
       const reply = normalizeReply(completion);
       if (!reply) {
         await markIgnored(commandDirectory, commandId, "Groq decided that no reply was needed.");

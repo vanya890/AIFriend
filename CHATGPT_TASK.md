@@ -1,31 +1,71 @@
-# AIFriend: ChatGPT request-based and manual-operation protocol
+# AIFriend: Cloudflare runtime and ChatGPT manual-operation protocol
 
-Use Groq as AIFriend's primary automatic language-model provider inside one-shot GitHub Actions. Keep ChatGPT available for manual advanced reasoning and vision work. Do not call the OpenAI API: ChatGPT is used through the current ChatGPT session, not through an API key.
+AIFriend's intended production Telegram runtime is Cloudflare Workers. GitHub Actions is the CI/deployment/manual-operation plane, not a permanently running server. ChatGPT remains available through the current session for advanced reasoning and explicitly requested manual replies. Do not call the OpenAI API.
 
-## Operating model
+## Production runtime architecture
 
-- AIFriend uses one-shot GitHub Actions workers. No worker runs continuously, polls in the background, or starts on a timer.
-- A collector run is started only after an explicit request. It calls Telegram `getUpdates` with `timeout=0`, persists the updates currently available to the bot, uploads temporary images, and exits.
-- When `GROQ_API_KEY` is configured, Groq processes pending Telegram messages after each explicit collection request and prepares automatic replies through the private command pipeline.
-- ChatGPT remains available for manual advanced reasoning, full visual analysis, reviewing Groq answers, and sending manually prepared replies through a separate one-shot command worker.
-- Archived update replay is also a one-shot request. GitHub Actions may generate replies with Groq, but never wakes ChatGPT.
-- If no collection request is made, AIFriend does not poll Telegram. Do not describe the bot as continuously listening or autonomously replying.
+- Telegram sends updates to the Cloudflare Worker webhook at /telegram/webhook.
+- The Worker validates X-Telegram-Bot-Api-Secret-Token and stores an idempotent inbox record in the EU-jurisdiction D1 database.
+- The aifriend-events Queue buffers work. A ChatActor Durable Object serializes messages per Telegram chat.
+- D1 stores rolling context, inbox/outbox delivery state, and long-term memory. Group threads remain isolated; group memory is scoped to the individual Telegram sender.
+- Groq is the automatic reply provider. Groq API failures are not automatically handed to ChatGPT.
+- GitHub Actions runs tests, deployment and manually requested operations. Do not build an endless workflow chain or run a long-lived Actions poller.
+- Telegram webhook delivery and getUpdates polling cannot run together. After a successful webhook cutover, never run the old collect_updates workflow.
 
-## Groq as the primary automatic reply engine
+## Cloudflare activation gate
 
-- The collector invokes `src/groq-worker.js` after saving updates when the Actions secret `GROQ_API_KEY` is present.
-- Groq is accessed through the OpenAI-compatible Chat Completions endpoint `https://api.groq.com/openai/v1/chat/completions`. No SDK dependency is required.
-- Default text model: `openai/gpt-oss-120b`. Default visual model: `qwen/qwen3.8-27b`. Default speech-to-text model: `whisper-large-v3-turbo`. Optional repository Actions variables `GROQ_MODEL`, `GROQ_VISION_MODEL`, and `GROQ_STT_MODEL` override these defaults.
-- Text-only messages use the text model. Events containing available image or video-frame inputs use the vision model. Incoming audio is transcribed first through Groq's audio transcription endpoint, then sent to the text model with the transcript in the message context.
-- Groq Orpheus text-to-speech is enabled by default for short replies to incoming English or Arabic voice messages only. The models support English and Saudi Arabic, with a 200-character input limit. Russian speech is transcribed, but responses remain text because Orpheus does not support Russian.
-- Orpheus outputs WAV; FFmpeg converts it to MP3, which Telegram accepts as a voice message. TTS failures or quota exhaustion fall back to a normal text reply.
-- The worker considers up to ten Groq-eligible pending events per collection. Only messages newly collected after Groq activation receive `groq_eligible: true`; historical pending events remain available for manual ChatGPT processing and are never auto-answered retroactively. It handles private messages and discussion comments, skips channel-authored messages and messages already answered, and lets the model return `NO_REPLY` when a group response is not warranted.
-- For photos, the worker sends the stored image as a data URL. For videos, it sends up to three representative extracted frames in chronological order. It does not claim to inspect media files that are not present in the current runner.
-- Generated replies use command IDs `tg-<update_id>` and the existing private queue. The worker persists queued commands, persists processing claims before sending, then persists confirmed or uncertain delivery results. A failed or uncertain send is never blindly retried.
-- If the key is absent, Groq automation is skipped without stopping collection. Messages remain available to ChatGPT. If a Groq API request fails, that event remains pending for a later collection; the worker does not print message text or the API key to Actions logs.
-- ChatGPT capabilities remain manual and intact: ChatGPT can read the same private chat context, inspect the one-day media artifacts, perform deeper analysis, and send a manually prepared command. It is not an automatic fallback for Groq API failures because the ChatGPT session is not callable as an API from Actions.
+The account contains the aifriend-runtime Worker, its Queue and dead-letter Queue, the aifriend-state D1 database, and the ChatActor Durable Object namespace. The source of truth for the Worker implementation is cloudflare/worker.js on the dev branch.
 
-To configure Groq, add `GROQ_API_KEY` under **Repository Settings → Secrets and variables → Actions → New repository secret**. Never paste the key into chat, an Issue, a commit, or a workflow variable.
+The 2026-11-28 account audit found the Worker Secrets list empty and the deployed Worker source behind the local dev source. Treat the runtime as provisioned but not active until all of these are true:
+1. Deploy the current, tested cloudflare/worker.js while preserving the existing D1, Queue and Durable Object bindings.
+2. Configure Worker Secrets: TELEGRAM_BOT_TOKEN, GROQ_API_KEY, TELEGRAM_WEBHOOK_SECRET and a temporary ADMIN_SETUP_TOKEN.
+3. Register Telegram's webhook using the Worker admin route.
+4. Verify webhook status and test text, image, voice transcription, explicit translation, supported-language TTS and memory isolation.
+5. Remove ADMIN_SETUP_TOKEN after successful registration. Keep the bot token, Groq key and Telegram webhook secret.
+6. Only then disable the legacy getUpdates collector.
+
+Never put bot tokens, Groq keys, webhook secrets or setup tokens in repository files, Issues, commits, chat messages or logs. Do not read or print their values when inspecting Cloudflare settings.
+
+## Groq model and capability routing
+
+- Routine text and memory consolidation: openai/gpt-oss-20b. GROQ_MODEL may select openai/gpt-oss-120b for higher-quality reasoning.
+- Images: qwen/qwen3.8-27b via GROQ_VISION_MODEL; it is a preview model and should be used only for actual image inputs.
+- Normal speech transcription: whisper-large-v3-turbo via GROQ_STT_MODEL.
+- Explicit audio-to-English translation: whisper-large-v3 through /audio/translations; use only when the audio caption contains /translate or requests translation into English.
+- Orpheus TTS: English and Saudi Arabic only, maximum 200 characters. The Cloudflare Worker sends the WAV result as an audio document. Russian speech is transcribed and answered in text.
+- On-demand Groq Compound Mini uses /search and explicit current-information or complex-calculation requests. Groq Compound handles /research and multi-step research. Built-in Web Search, Visit Website, Code Execution and Wolfram Alpha are not activated for normal chat.
+
+## Layla persona and memory
+
+Layla is a virtual female character: confident, cheeky, cynical, sarcastic and lightly tsundere. She can tease and hide affection behind sharp remarks, but sarcasm must not override useful answers or genuine care in serious situations. Do not turn every response into a performance or claim to be a physical human.
+
+- Short-term context is isolated by chat and discussion thread; do not mix unrelated group discussions.
+- Long-term memory is private and isolated by direct chat or by Telegram user inside a group.
+- Memory consolidation runs after 20 new user messages or an explicit remember/forget request. Sensitive personal data and credentials are excluded.
+- Only up to eight topic-relevant facts are injected into a reply prompt; retrieval uses local token normalization and does not make another Groq call.
+- "Очисти всю память" or "забудь всю память" clears the current user's stored summary and facts without a model call. Targeted "забудь ..." requests ask the memory model to remove the matching stable fact keys.
+- Memory facts are not a transcript. Current user statements override stale memory.
+
+## Groq failure and delivery safety
+
+- An update is not marked handled before the processing/delivery state is persisted.
+- Inbox/outbox IDs are idempotent. An existing sent, ignored or uncertain outbox record closes the matching inbox update; an uncertain send is never blindly repeated.
+- Queue retries are bounded and exhausted messages go to the dead-letter Queue.
+- Do not log message text, file URLs or secret values.
+- If Groq fails, preserve the event for a later explicit retry or manual ChatGPT handling; do not fabricate an answer and do not silently substitute an unrequested provider.
+
+## GitHub Actions manual operations
+
+Use Issue #32 only for explicitly requested one-shot manual actions while the webhook is not being polled by a competing collector:
+- Issue: https://github.com/vanya890/AIFriend/issues/32
+- Title: [aifriend-control] Telegram Session Control
+- Keep the issue open permanently. Comments are request history; Actions runs are execution history.
+- Do not create an Issue per Telegram message, per collection, per replay or per reply.
+- Only comments by vanya890 trigger the private operations.
+
+A legacy collect_updates request calls Telegram getUpdates once and exits. It is allowed only before webhook cutover or during a controlled migration after the webhook has been disabled. After webhook activation, do not call it.
+
+A manual execute_private_command request may still be used to send a ChatGPT-prepared reply through the private command queue. For every run, verify the matching workflow start, wait for the exact run to complete, inspect its result and confirm Telegram delivery only from the private sent marker with a Telegram message ID.
 
 ## Repositories and data ownership
 

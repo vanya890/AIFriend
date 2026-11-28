@@ -8,6 +8,13 @@ import {
   sanitizeMemoryUpdate,
   trimConversationContext,
   selectGroqModel,
+  isCompoundRequest,
+  isDeepCompoundRequest,
+  selectGroqTtsConfig,
+  selectGroqAudioTask,
+  isAudioTranslationRequested,
+  selectRelevantMemoryFacts,
+  duplicateOutboxStatus,
   audioFilename
 } from "../cloudflare/worker.js";
 
@@ -113,6 +120,7 @@ test("filters credentials and sensitive identifiers from long-term memory", () =
   });
   assert.equal(result.facts.length, 2);
   assert.deepEqual(result.facts.map(item => item.key), ["style", "goal"]);
+  assert.deepEqual(sanitizeMemoryUpdate({ remove_keys: ["games", "api-key", "bad key"] }).remove_keys, ["games", "bad-key"]);
   assert.doesNotMatch(result.summary, /паспорт|123456/iu);
 });
 
@@ -120,8 +128,61 @@ test("bounds rolling context and applies separate Groq text and vision routes", 
   const messages = Array.from({ length: 60 }, (_, i) => ({ role: "user", content: String(i) }));
   assert.equal(trimConversationContext(messages, 12).length, 12);
   assert.equal(trimConversationContext(messages, 12)[0].content, "48");
-  assert.equal(selectGroqModel({ hasImage: false }), "openai/gpt-oss-120b");
+  assert.equal(selectGroqModel({ hasImage: false }), "openai/gpt-oss-20b");
   assert.equal(selectGroqModel({ hasImage: true }), "qwen/qwen3.8-27b");
+  assert.equal(selectGroqModel({ hasImage: false, env: { GROQ_MODEL: "openai/gpt-oss-120b" } }), "openai/gpt-oss-120b");
+  assert.equal(selectGroqModel({ hasImage: true, env: { GROQ_VISION_MODEL: "qwen/custom-vision" } }), "qwen/custom-vision");
+  assert.equal(isCompoundRequest("/search latest Groq models"), true);
+  assert.equal(isDeepCompoundRequest("/research compare three sources"), true);
+  assert.equal(selectGroqModel({ requestText: "/search Groq pricing" }), "groq/compound-mini");
+  assert.equal(selectGroqModel({ requestText: "/research Groq pricing" }), "groq/compound");
+  assert.equal(selectGroqModel({ requestText: "/search", env: { GROQ_COMPOUND_MODEL: "groq/compound" } }), "groq/compound");
+  assert.equal(selectGroqModel({ requestText: "hello" }), "openai/gpt-oss-20b");
+});
+
+test("routes normal speech through Whisper Turbo and explicit translation through Whisper V3", () => {
+  assert.equal(isAudioTranslationRequested("/translate"), true);
+  assert.equal(isAudioTranslationRequested("Переведи на английский"), true);
+  assert.equal(isAudioTranslationRequested("Привет, Лейла"), false);
+  assert.deepEqual(selectGroqAudioTask(), {
+    path: "audio/transcriptions", model: "whisper-large-v3-turbo", language: null,
+    responseFormat: "verbose_json", translated: false
+  });
+  assert.deepEqual(selectGroqAudioTask({ translateToEnglish: true }), {
+    path: "audio/translations", model: "whisper-large-v3", language: "en",
+    responseFormat: "json", translated: true
+  });
+});
+
+test("selects only supported Groq TTS model and language-compatible voices", () => {
+  assert.equal(selectGroqTtsConfig("ru"), null);
+  assert.deepEqual(selectGroqTtsConfig("en"), {
+    language: "en", model: "canopylabs/orpheus-v1-english", voice: "autumn"
+  });
+  assert.deepEqual(selectGroqTtsConfig("ar"), {
+    language: "ar", model: "canopylabs/orpheus-arabic-saudi", voice: "lulwa"
+  });
+  assert.equal(selectGroqTtsConfig("en", { GROQ_TTS_ENGLISH_VOICE: "hannah" }).voice, "hannah");
+  assert.equal(selectGroqTtsConfig("ar", { GROQ_TTS_VOICE: "hannah" }).voice, "lulwa");
+  assert.equal(selectGroqTtsConfig("en", { GROQ_TTS_MODEL: "canopylabs/orpheus-arabic-saudi" }).model, "canopylabs/orpheus-v1-english");
+});
+
+test("resolves uncertain duplicate outbox records without leaving inbox queued", () => {
+  assert.equal(duplicateOutboxStatus("sending"), "delivery_unknown");
+  assert.equal(duplicateOutboxStatus("sent"), "sent");
+  assert.equal(duplicateOutboxStatus("ignored"), "ignored");
+  assert.equal(duplicateOutboxStatus(null), "delivery_unknown");
+});
+
+test("selects a small, topic-relevant slice of long-term memory", () => {
+  const facts = [
+    { key: "language", value: "Предпочитает русский язык" },
+    { key: "games", value: "Любит Skyrim и Cyberpunk" },
+    { key: "robotics", value: "Разрабатывает робототехнику" },
+    { key: "work", value: "Работает программистом" }
+  ];
+  assert.deepEqual(selectRelevantMemoryFacts(facts, "Обсудим робототехнику", 2), [facts[2]]);
+  assert.equal(selectRelevantMemoryFacts(facts, "", 2).length, 2);
 });
 
 test("maps Telegram audio MIME types to recognizable transcription filenames", () => {

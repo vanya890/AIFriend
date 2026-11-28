@@ -9,7 +9,7 @@ Replace periodic GitHub Actions polling with an event-driven Telegram webhook wh
 - Accept Telegram updates through an authenticated HTTPS webhook and acknowledge only after durable queue insertion.
 - Process events asynchronously through Cloudflare Queues and a per-chat Durable Object.
 - Use D1 in the EU jurisdiction for message context, inbox deduplication, thread mappings, memory and delivery records.
-- Preserve the existing Groq routing: text via `openai/gpt-oss-120b`, vision via `qwen/qwen3.8-27b`, STT via `whisper-large-v3-turbo`; use Orpheus TTS only for supported English and Arabic.
+- Route routine text and memory consolidation through openai/gpt-oss-20b by default, with openai/gpt-oss-120b as an explicit higher-quality override. Vision uses qwen/qwen3.8-27b; STT uses whisper-large-v3-turbo; Orpheus TTS is restricted to supported English and Saudi Arabic.
 - Keep short-term context bounded; consolidate long-term memory only after 20 new user messages or an explicit remember request.
 - Preserve duplicate-send safety and isolate discussion memories by Telegram user ID.
 - Keep GitHub Actions as a non-runtime control plane and retain the existing manual ChatGPT operation path during migration.

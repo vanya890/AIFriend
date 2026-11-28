@@ -9,7 +9,9 @@ import {
   saveLongTermMemory,
   shouldConsolidateLongTermMemory,
   mergeLongTermMemory,
-  buildMemoryConsolidationMessages
+  buildMemoryConsolidationMessages,
+  selectRelevantMemoryFacts,
+  isExplicitMemoryClear
 } from "../src/long-term-memory.js";
 
 test("isolates direct-message memory and group memory by Telegram user ID", () => {
@@ -61,6 +63,8 @@ test("consolidates after twenty new user messages or an explicit remember reques
   assert.equal(shouldConsolidateLongTermMemory({
     ...event, text: "Запомни: я предпочитаю короткие ответы"
   }, { messages: [] }, {}), true);
+  assert.equal(shouldConsolidateLongTermMemory({ ...event, text: "Забудь, что я люблю шахматы" }, { messages: [] }, {}), true);
+  assert.equal(shouldConsolidateLongTermMemory({ ...event, text: "Очисти всю память" }, { messages: [] }, {}), true);
 });
 
 test("merges stable facts but rejects secrets and sensitive personal data", () => {
@@ -81,6 +85,23 @@ test("merges stable facts but rejects secrets and sensitive personal data", () =
   assert.equal(next.facts.length, 1);
   assert.equal(next.facts[0].key, "style");
   assert.equal(next.last_consolidated_update_id, 109);
+  const forgotten = mergeLongTermMemory(next, { facts: [], remove_keys: ["style"] }, { ...event, update_id: 110 });
+  assert.deepEqual(forgotten.facts, []);
+  const cleared = mergeLongTermMemory(next, { clear_memory: true }, { ...event, update_id: 111 });
+  assert.equal(cleared.summary, "");
+  assert.deepEqual(cleared.facts, []);
+});
+
+test("selects a bounded set of relevant durable facts without another model call", () => {
+  const facts = [
+    { key: "language", value: "Предпочитает русский язык" },
+    { key: "games", value: "Любит Skyrim и Cyberpunk" },
+    { key: "robotics", value: "Разрабатывает робототехнику" },
+    { key: "work", value: "Работает программистом" }
+  ];
+  assert.deepEqual(selectRelevantMemoryFacts(facts, "Обсудим робототехнику", 2), [facts[2]]);
+  assert.equal(isExplicitMemoryClear({ text: "Очисти всю память" }), true);
+  assert.equal(isExplicitMemoryClear({ text: "Запомни мой проект" }), false);
 });
 
 test("builds a structured, privacy-restricted memory consolidation request", () => {
@@ -90,6 +111,7 @@ test("builds a structured, privacy-restricted memory consolidation request", () 
   }, {});
   assert.equal(messages[0].role, "system");
   assert.match(messages[0].content, /Никогда не сохраняй пароли/);
+  assert.match(messages[0].content, /remove_keys/);
   assert.equal(messages[1].role, "user");
   assert.match(messages[1].content, /Проектирую робота/);
 });
