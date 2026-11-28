@@ -1,3 +1,12 @@
+const DurableObject = globalThis.navigator?.userAgent === "Cloudflare-Workers"
+  ? (await import("cloudflare:workers")).DurableObject
+  : class DurableObject {
+      constructor(ctx, env) {
+        this.ctx = ctx;
+        this.env = env;
+      }
+    };
+
 const GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions";
 const GROQ_STT_URL = "https://api.groq.com/openai/v1/audio/transcriptions";
 const GROQ_STT_TRANSLATION_URL = "https://api.groq.com/openai/v1/audio/translations";
@@ -751,13 +760,14 @@ async function enqueueWebhookUpdate(update, env) {
   return isNew ? { queued: true } : { duplicate_requeued: true };
 }
 
-export class ChatActor {
+export class ChatActor extends DurableObject {
   constructor(ctx, env) {
-    this.ctx = ctx;
-    this.env = env;
-    this.ctx.storage.sql.exec(
-      "CREATE TABLE IF NOT EXISTS pending_updates (update_id INTEGER PRIMARY KEY, payload TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'queued', attempts INTEGER NOT NULL DEFAULT 0, queued_at INTEGER NOT NULL)"
-    );
+    super(ctx, env);
+    this.ctx.blockConcurrencyWhile(async () => {
+      this.ctx.storage.sql.exec(
+        "CREATE TABLE IF NOT EXISTS pending_updates (update_id INTEGER PRIMARY KEY, payload TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'queued', attempts INTEGER NOT NULL DEFAULT 0, queued_at INTEGER NOT NULL)"
+      );
+    });
   }
 
   async enqueue(update) {
