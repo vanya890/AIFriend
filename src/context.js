@@ -98,7 +98,11 @@ export async function pruneProcessedPending(directory, processedUpdateIds = []) 
     const filePath = path.join(directory, name);
     const chat = JSON.parse(await fs.readFile(filePath, "utf8"));
     const pending = Array.isArray(chat.pending) ? chat.pending : [];
-    const remaining = pending.filter(item => !processed.has(Number(item.update_id)));
+    const remaining = pending.filter(item =>
+      !processed.has(Number(item.update_id)) &&
+      item.type !== "discussion_post_link" &&
+      item.status !== "context_only"
+    );
     if (remaining.length === pending.length) continue;
     removed += pending.length - remaining.length;
     chat.pending = remaining;
