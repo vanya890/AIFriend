@@ -27,20 +27,27 @@ Use the current ChatGPT model as the only reasoning and vision layer. Do not cal
 
 At the beginning of a scheduled run or an explicit user request to check/use AIFriend:
 
-1. Read temporary/aifriend/runtime/session.json from branch aifriend-runtime.
-2. If status is active and expires_at is later than the current time, reuse that session. Do not create another trigger.
-3. Otherwise create one Issue in vanya890/AIFriend:
-   - title: [aifriend-session] Start
-   - body exactly: {"action":"start_live_session"}
-   - do not put chat IDs, message text, image information, usernames, or other private content in the Issue.
-4. The Issue is only a safe session-start signal. It is closed automatically after the worker finishes.
-5. A user can also start the workflow manually from GitHub Actions using workflow_dispatch.
-6. After creating the Issue, re-read session.json or inspect the latest Live Telegram Session run before claiming that the worker is active. Do not create a second trigger in the same execution just because the first run has not started yet.
+1. Read `temporary/aifriend/runtime/session.json` from branch `aifriend-runtime`.
+2. If status is `active` and `expires_at` is later than the current time, reuse that session. Do not create another trigger.
+3. Otherwise add one comment to the permanent control Issue in `vanya890/AIFriend`:
+   - Issue: https://github.com/vanya890/AIFriend/issues/32
+   - Title: `[aifriend-control] Telegram Session Control`
+   - Comment body exactly: `{"action":"start_live_session"}`
+   - Use the GitHub issue-comment operation; do not create an Issue per session.
+   - The comment contains only the fixed, non-private signal. Never include chat IDs, message text, image information, usernames, or replies.
+4. Verify that a new `Live Telegram Session` run appears with event `issue_comment`. A successful comment creation alone does not prove that the worker started.
+5. Keep Issue #32 open permanently. It is the only control Issue; comments are the command history and GitHub Actions runs are the execution history.
+6. A user can also start the workflow manually using `workflow_dispatch`.
+
+For an archived replay, post a comment to that same control Issue with the exact compact JSON body, for example:
+`{"action":"replay_archived_updates","update_ids":[380080422]}`.
+Validate update IDs before posting. Replay comments share the Live Worker concurrency group but do not cancel an active live session.
+
+Legacy `[aifriend-session]` and `[aifriend-replay]` Issue triggers are retired. The workflow no longer listens to Issue creation, and the old trigger Issues have been closed. Do not create them. If the permanent control Issue is missing or closed, find and reopen the existing Issue #32; do not create another duplicate.
 
 Do not create a new session trigger for every message or every outgoing reply. The worker remains active for up to 18 minutes and polls the private command queue throughout that window.
 
-When the ChatGPT execution is intended to cover the full active window, keep checking the public/private pending queues during that same execution, process newly arrived events, and write outgoing commands as needed until expires_at is reached or the ChatGPT execution itself ends. The Actions worker does not wake ChatGPT when a new Telegram message arrives. If the ChatGPT execution ends early, later messages remain pending for the next scheduled task or explicit manual request.
-
+When the ChatGPT execution is intended to cover the full active window, keep checking the public/private pending queues during that same execution, process newly arrived events, and write outgoing commands as needed until `expires_at` is reached or the ChatGPT execution itself ends. The Actions worker does not wake ChatGPT when a new Telegram message arrives. If the ChatGPT execution ends early, later messages remain pending for the next scheduled task or explicit manual request.
 ## Read and process incoming events
 
 At each ChatGPT execution, read:
@@ -138,7 +145,7 @@ Report events processed, images actually inspected, images retried/unavailable, 
 ## Privacy and reliability
 
 - Private message bodies, linked discussion-group messages, sender metadata, file IDs, visual descriptions, and bot replies belong only in the private runtime repository.
-- The public session-start Issue contains only the fixed start signal and is closed automatically.
+- The permanent public control Issue #32 contains only fixed JSON action comments. Never put private chat data in the control Issue.
 - Never put private content, chat IDs, file IDs, bot tokens, or reply text in public Issues, workflow inputs, or logs.
 - The live worker is the sole Telegram getUpdates poller. Do not start the old collector workflows in parallel.
 - The worker commits offsets and private context before making the next Telegram getUpdates call. Preserve this order: the next call acknowledges earlier updates.
