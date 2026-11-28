@@ -45,7 +45,7 @@ test("persists durable memory in a private per-user file", async () => {
   }
 });
 
-test("consolidates after eight new user messages or an explicit remember request", () => {
+test("consolidates after twenty new user messages or an explicit remember request", () => {
   const event = { update_id: 120, chat_id: 100, type: "private_message", text: "Последнее сообщение" };
   const context = {
     messages: Array.from({ length: 20 }, (_, index) => ({
