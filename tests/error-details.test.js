@@ -11,9 +11,9 @@ test("keeps actionable Telegram API error descriptions", () => {
 
 test("redacts a configured Telegram bot token", () => {
   const token = "123456:abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLM";
-  const detail = safeErrorDetail(new Error(\`Request failed for https://api.telegram.org/bot\${token}/sendMessage\`), token);
+  const detail = safeErrorDetail(new Error("Request failed for https://api.telegram.org/bot" + token + "/sendMessage"), token);
   assert.equal(detail.includes(token), false);
-  assert.match(detail, /\[REDACTED\]/);
+  assert.match(detail, /\\[REDACTED\\]/);
 });
 
 test("redacts token-shaped strings even without the configured secret", () => {
