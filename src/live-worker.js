@@ -316,7 +316,8 @@ async function main() {
         console.log(JSON.stringify({
           poll: totals.polls,
           received_updates: collection.received_updates,
-          commands: commandCounts
+          commands: commandCounts,
+          content_diagnostics: collection.content_diagnostics
         }));
       }
     }
