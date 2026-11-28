@@ -72,11 +72,16 @@ export function summarizeUpdateContent(updates = []) {
 }
 
 /**
- * Telegram can represent an anonymous discussion author as a bot account
- * plus sender_chat. Keep these thread messages while filtering ordinary bots.
+ * Telegram may omit message_thread_id for channel-authored messages in a
+ * non-forum discussion supergroup. Keep channel-authored discussion messages
+ * so their sender_chat identity can be matched against known channel threads.
+ * Ordinary bot messages without sender_chat remain filtered.
  */
 export function isIncomingMessage(message = {}) {
   if (!message.from?.is_bot) return true;
   const isDiscussion = message.chat?.type === "group" || message.chat?.type === "supergroup";
-  return isDiscussion && Boolean(message.sender_chat) && Number.isSafeInteger(message.message_thread_id);
+  return isDiscussion && Boolean(message.sender_chat) && (
+    Number.isSafeInteger(message.message_thread_id) ||
+    message.sender_chat.type === "channel"
+  );
 }
