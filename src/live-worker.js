@@ -6,6 +6,7 @@ import { collectOnce } from "./index.js";
 import { sendMessage } from "./telegram.js";
 import { recordBotReply } from "./context.js";
 import { validateCommand } from "./commands.js";
+import { safeErrorDetail } from "./error-details.js";
 
 const execFileAsync = promisify(execFile);
 const MAIN_REPO = process.cwd();
@@ -144,13 +145,14 @@ function commandPaths(commandId) {
   };
 }
 
-async function rejectCommand(commandId, status, reason) {
+async function rejectCommand(commandId, status, reason, diagnostics = null) {
   const files = commandPaths(commandId);
   await writeJsonAtomic(files.failed, {
     command_id: commandId,
     status,
     reason,
-    recorded_at: new Date().toISOString()
+    recorded_at: new Date().toISOString(),
+    ...(diagnostics ? { diagnostics } : {})
   });
   await unlinkIfExists(files.processing);
   await unlinkIfExists(files.queued);
@@ -198,12 +200,17 @@ async function executeCommand(commandId) {
       command.reply_to_message_id
     );
   } catch (error) {
+    const diagnostics = {
+      error_type: error?.name || "Error",
+      error_detail: safeErrorDetail(error)
+    };
     await rejectCommand(
       commandId,
       "delivery_unknown",
-      "Telegram did not provide a confirmed send result. The command was not retried automatically."
+      "Telegram did not provide a confirmed send result. The command was not retried automatically.",
+      diagnostics
     );
-    console.error(JSON.stringify({ command_id: commandId, status: "delivery_unknown", error_type: error.name || "Error" }));
+    console.error(JSON.stringify({ command_id: commandId, status: "delivery_unknown", error_type: diagnostics.error_type }));
     return "delivery_unknown";
   }
 
