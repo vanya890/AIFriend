@@ -62,7 +62,6 @@ The shared-memory token is used only by checkout/push operations against the pri
 - Per-chat context: temporary/aifriend/chats/<chat_id>.json.
 - Each chat stores the latest 50 messages plus a separate bounded pending queue.
 - ChatGPT image descriptions are stored separately under temporary/aifriend/media-memory/<chat_id>.json. This avoids write conflicts between the Telegram worker and ChatGPT.
-- Worker-owned session status: temporary/aifriend/runtime/session.json.
 - ChatGPT-owned outgoing commands: temporary/aifriend/commands/<command_id>.json.
 - Confirmed sends: temporary/aifriend/commands/sent/<command_id>.json.
 - Rejected or uncertain sends: temporary/aifriend/commands/failed/<command_id>.json.
