@@ -109,7 +109,7 @@ For every event containing media.status === "available":
 
 If media.status is skipped, use its reason and do not claim to have seen the image. If an artifact cannot be loaded visually, record an attempt in processed.json.media_attempts, leave the event unprocessed, and retry next time. After three failed visual-load attempts, set terminal media_status: unavailable, mark the update processed, and report the limitation.
 
-The collector supports Telegram photos and image documents in JPEG, PNG, GIF, or WebP up to 8 MiB. Never construct or expose a Telegram download URL because it contains the bot token.
+The collector supports Telegram photos and image documents in JPEG, PNG, GIF, or WebP up to 8 MiB. It also downloads Telegram videos, video notes, animations and video documents (MP4, WebM, MOV, MKV) up to 20 MiB. FFmpeg extracts up to eight frames at one frame per second, scaled to at most 1280 pixels wide. The original video and extracted frames are stored in the same one-day Actions artifact. For video events, load the extracted frame files into the model visual context in chronological order. Never construct or expose a Telegram download URL because it contains the bot token.
 
 ## Send replies through the private command queue
 
