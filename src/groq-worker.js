@@ -166,16 +166,15 @@ export function buildGroqMessages(context, event, mediaParts = []) {
   const recent = Array.isArray(context?.messages)
     ? context.messages.slice(-MAX_CONTEXT_MESSAGES)
     : [];
-  const containsCurrent = recent.some(item =>
-    item.event_id === event.event_id ||
+  const isCurrent = item => item.event_id === event.event_id ||
     (Number(item.message_id) === Number(event.message_id) &&
-     Number(item.update_id) === Number(event.update_id))
-  );
+     Number(item.update_id) === Number(event.update_id));
+  const containsCurrent = recent.some(isCurrent);
   const entries = containsCurrent ? recent : [...recent, event];
   return [
     { role: "system", content: SYSTEM_PROMPT },
     ...entries
-      .filter(item => item && (typeof item.text === "string" || item === event || item.role === "assistant"))
+      .filter(item => item && (typeof item.text === "string" || isCurrent(item) || item.role === "assistant"))
       .map(item => toModelMessage(item, event, mediaParts))
   ];
 }
