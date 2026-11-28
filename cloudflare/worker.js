@@ -872,17 +872,17 @@ export default {
       const update = message.body?.update || message.body;
       const chat = update?.message?.chat || update?.edited_message?.chat;
       const chatId = safeId(chat?.id);
-      if (!chatId) {
-        message.ack();
-        continue;
-      }
+      if (!chatId) continue;
       try {
         const actor = env.CHATS.get(env.CHATS.idFromName(chatId));
         await actor.enqueue(update);
-        message.ack();
       } catch (error) {
-        console.error(JSON.stringify({ event: "queue_dispatch_failed", error_type: error?.name || "Error" }));
-        message.retry({ delaySeconds: 5 });
+        console.error(JSON.stringify({
+          event: "queue_dispatch_failed",
+          error_type: error?.name || "Error",
+          error_message: String(error?.message || "").slice(0, 180)
+        }));
+        throw error;
       }
     }
   }
