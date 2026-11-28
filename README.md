@@ -1,6 +1,6 @@
 # AIFriend
 
-Telegram ↔ ChatGPT bridge. No OpenAI API and no model runs inside GitHub Actions.
+Telegram AI assistant: Groq powers automatic replies, while ChatGPT remains available for manual advanced reasoning and visual analysis. All GitHub Actions workers are one-shot.
 
 ## Architecture
 
