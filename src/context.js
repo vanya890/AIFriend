@@ -143,7 +143,7 @@ export async function recordBotReply(chatId, message, options = {}) {
   }, options);
 }
 
-export function getImageReference(message) {
+export function getMediaReference(message) {
   if (Array.isArray(message.photo) && message.photo.length) {
     const selected = [...message.photo].sort((a, b) =>
       (b.file_size || 0) - (a.file_size || 0) ||
@@ -156,7 +156,14 @@ export function getImageReference(message) {
       mime_type: "image/jpeg"
     };
   }
+  for (const [field, kind] of [["video", "video"], ["video_note", "video_note"], ["animation", "animation"]]) {
+    const item = message[field];
+    if (item && item.file_id) return { file_id: item.file_id, file_unique_id: item.file_unique_id || null, media_type: kind, mime_type: item.mime_type || "video/mp4" };
+  }
   const document = message.document;
+  if (document && /^video\/(mp4|webm|quicktime|x-matroska)$/i.test(document.mime_type || "")) {
+    return { file_id: document.file_id, file_unique_id: document.file_unique_id || null, media_type: "video_document", mime_type: document.mime_type };
+  }
   if (document && /^image\/(jpeg|png|webp|gif)$/i.test(document.mime_type || "")) {
     return {
       file_id: document.file_id,
