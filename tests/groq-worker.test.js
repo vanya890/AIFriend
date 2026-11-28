@@ -89,6 +89,21 @@ test("builds isolated chat history and attaches media only to the current event"
   assert.equal(messages[2].content[1].type, "image_url");
 });
 
+test("keeps image-only current messages in the multimodal prompt", () => {
+  const event = privateEvent({
+    text: null,
+    content_type: "photo",
+    media: { status: "available", path: "photo.jpg", media_type: "photo" }
+  });
+  const context = {
+    messages: [{ ...event, event_id: event.event_id }]
+  };
+  const media = [{ type: "image_url", image_url: { url: "data:image/jpeg;base64,abc" } }];
+  const messages = buildGroqMessages(context, event, media);
+  assert.equal(messages.length, 2);
+  assert.equal(messages[1].content[1].type, "image_url");
+});
+
 test("detects an earlier bot reply to the same Telegram message", () => {
   assert.equal(hasReplyToMessage({
     messages: [{ role: "assistant", reply_to_message_id: 77 }]
