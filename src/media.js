@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const MAX_VIDEO_BYTES = 20 * 1024 * 1024;
+const MAX_AUDIO_BYTES = 20 * 1024 * 1024;
 const MAX_ATTEMPTS = 3;
 const MAX_VIDEO_FRAMES = 8;
 
@@ -34,8 +35,25 @@ export function selectVideoFile(message) {
   return null;
 }
 
+export function selectAudioFile(message) {
+  for (const [field, kind, fallbackMime] of [
+    ["voice", "voice", "audio/ogg"],
+    ["audio", "audio", "audio/mpeg"]
+  ]) {
+    const item = message[field];
+    if (item && item.file_id) {
+      return { ...item, media_kind: kind, mime_type: item.mime_type || fallbackMime };
+    }
+  }
+  const document = message.document;
+  if (document?.file_id && /^audio\/(ogg|mpeg|mp4|wav|x-wav|flac|webm|aac|x-m4a)$/i.test(document.mime_type || "")) {
+    return { ...document, media_kind: "audio_document" };
+  }
+  return null;
+}
+
 export function selectTelegramMedia(message) {
-  return selectImageFile(message) || selectVideoFile(message);
+  return selectImageFile(message) || selectVideoFile(message) || selectAudioFile(message);
 }
 
 export function detectImageFormat(buffer) {
@@ -48,6 +66,21 @@ export function detectImageFormat(buffer) {
 
 function videoExtension(mime) {
   return ({ "video/mp4": "mp4", "video/webm": "webm", "video/quicktime": "mov", "video/x-matroska": "mkv" })[String(mime || "").toLowerCase()] || "mp4";
+}
+
+function audioExtension(mime) {
+  return ({
+    "audio/ogg": "ogg",
+    "audio/mpeg": "mp3",
+    "audio/mp3": "mp3",
+    "audio/mp4": "m4a",
+    "audio/x-m4a": "m4a",
+    "audio/wav": "wav",
+    "audio/x-wav": "wav",
+    "audio/flac": "flac",
+    "audio/webm": "webm",
+    "audio/aac": "aac"
+  })[String(mime || "").toLowerCase()] || null;
 }
 
 function validVideo(buffer, mime) {
@@ -106,6 +139,18 @@ function makeFilename(chat, message, selected, extension) {
   return chatPart + "_" + message.message_id + "_" + unique + "." + extension;
 }
 
+function artifactMetadata(filename, downloaded, selected) {
+  return {
+    status: "available",
+    path: filename,
+    artifact_name: "telegram-media-" + (process.env.GITHUB_RUN_ID || "local"),
+    artifact_run_id: process.env.GITHUB_RUN_ID || null,
+    mime_type: selected.mime_type,
+    size: downloaded.bytes.length,
+    file_unique_id: selected.file_unique_id
+  };
+}
+
 async function saveImage(selected, message, chat, token, directory) {
   if (selected.file_size && selected.file_size > MAX_IMAGE_BYTES) return { status: "skipped", reason: "Image exceeds the 8 MiB storage limit.", file_size: selected.file_size };
   const downloaded = await downloadTelegramFile(selected, token, MAX_IMAGE_BYTES);
@@ -114,13 +159,8 @@ async function saveImage(selected, message, chat, token, directory) {
   if (!format) return { status: "skipped", reason: "Downloaded file is not a supported JPEG, PNG, GIF, or WebP image." };
   await fs.mkdir(directory, { recursive: true });
   const filename = makeFilename(chat, message, selected, format.extension);
-  const target = path.join(directory, filename);
-  await fs.writeFile(target, downloaded.bytes);
-  return {
-    status: "available", path: filename, artifact_name: "telegram-media-" + (process.env.GITHUB_RUN_ID || "local"),
-    artifact_run_id: process.env.GITHUB_RUN_ID || null, mime_type: format.mime_type,
-    size: downloaded.bytes.length, file_unique_id: selected.file_unique_id
-  };
+  await fs.writeFile(path.join(directory, filename), downloaded.bytes);
+  return { ...artifactMetadata(filename, downloaded, selected), mime_type: format.mime_type, media_type: "photo" };
 }
 
 async function saveVideo(selected, message, chat, token, directory) {
@@ -136,13 +176,31 @@ async function saveVideo(selected, message, chat, token, directory) {
   const frames = await extractVideoFrames(target, prefix);
   if (!frames.length) throw new Error("Video downloaded, but FFmpeg produced no inspectable frames.");
   return {
-    status: "available", media_type: "video", path: filename,
-    frames: frames.map(frame => path.basename(frame)), frame_count: frames.length,
-    artifact_name: "telegram-media-" + (process.env.GITHUB_RUN_ID || "local"),
-    artifact_run_id: process.env.GITHUB_RUN_ID || null, mime_type: selected.mime_type,
-    size: downloaded.bytes.length, duration: selected.duration || null,
-    width: selected.width || null, height: selected.height || null,
-    file_unique_id: selected.file_unique_id
+    ...artifactMetadata(filename, downloaded, selected),
+    media_type: "video",
+    frames: frames.map(frame => path.basename(frame)),
+    frame_count: frames.length,
+    duration: selected.duration || null,
+    width: selected.width || null,
+    height: selected.height || null
+  };
+}
+
+async function saveAudio(selected, message, chat, token, directory) {
+  if (selected.file_size && selected.file_size > MAX_AUDIO_BYTES) return { status: "skipped", reason: "Audio exceeds the 20 MiB Telegram Bot API download limit.", file_size: selected.file_size };
+  const extension = audioExtension(selected.mime_type);
+  if (!extension) return { status: "skipped", reason: "Unsupported Telegram audio format." };
+  const downloaded = await downloadTelegramFile(selected, token, MAX_AUDIO_BYTES);
+  if (downloaded.skipped) return { status: "skipped", reason: "Audio exceeds the 20 MiB Telegram Bot API download limit.", file_size: downloaded.file_size };
+  await fs.mkdir(directory, { recursive: true });
+  const filename = makeFilename(chat, message, selected, extension);
+  await fs.writeFile(path.join(directory, filename), downloaded.bytes);
+  return {
+    ...artifactMetadata(filename, downloaded, selected),
+    media_type: "audio",
+    duration: selected.duration || null,
+    title: selected.title || null,
+    performer: selected.performer || null
   };
 }
 
@@ -155,9 +213,9 @@ export async function saveTelegramMedia(message, chat, options = {}) {
   let lastError;
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
     try {
-      return selected.mime_type.startsWith("image/")
-        ? await saveImage(selected, message, chat, token, directory)
-        : await saveVideo(selected, message, chat, token, directory);
+      if (selected.mime_type.startsWith("image/")) return await saveImage(selected, message, chat, token, directory);
+      if (selected.mime_type.startsWith("video/")) return await saveVideo(selected, message, chat, token, directory);
+      return await saveAudio(selected, message, chat, token, directory);
     } catch (error) {
       lastError = error;
       if (attempt + 1 < MAX_ATTEMPTS) await wait(500 * (2 ** attempt));

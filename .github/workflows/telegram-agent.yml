@@ -145,6 +145,11 @@ jobs:
           AIFRIEND_CONTEXT_DIR: AgentSharedMemory/temporary/aifriend/chats
           AIFRIEND_COMMAND_DIR: AgentSharedMemory/temporary/aifriend/commands
           AIFRIEND_MEDIA_DIR: /tmp/aifriend-media
+          AIFRIEND_MEMORY_DIR: AgentSharedMemory/temporary/aifriend/memory
+          GROQ_STT_MODEL: ${{ vars.GROQ_STT_MODEL || 'whisper-large-v3-turbo' }}
+          GROQ_TTS_ENABLED: ${{ vars.GROQ_TTS_ENABLED || 'true' }}
+          GROQ_TTS_MODEL: ${{ vars.GROQ_TTS_MODEL || '' }}
+          GROQ_TTS_VOICE: ${{ vars.GROQ_TTS_VOICE || '' }}
         run: node src/groq-worker.js
 
       - name: Persist Groq-generated commands and decisions
@@ -152,9 +157,11 @@ jobs:
         run: |
           git -C AgentSharedMemory config user.name "github-actions[bot]"
           git -C AgentSharedMemory config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if [ -d AgentSharedMemory/temporary/aifriend/commands ]; then
-            git -C AgentSharedMemory add -- temporary/aifriend/commands
-          fi
+          for path in temporary/aifriend/commands temporary/aifriend/chats temporary/aifriend/memory; do
+            if [ -d "AgentSharedMemory/$path" ]; then
+              git -C AgentSharedMemory add -- "$path"
+            fi
+          done
           if ! git -C AgentSharedMemory diff --cached --quiet; then
             git -C AgentSharedMemory commit -m "chore: persist Groq reply queue"
             git -C AgentSharedMemory push origin HEAD:refs/heads/aifriend-runtime
@@ -188,6 +195,7 @@ jobs:
           GROQ_COMMAND_IDS: ${{ steps.groq.outputs.command_ids }}
           AIFRIEND_COMMAND_DIR: AgentSharedMemory/temporary/aifriend/commands
           AIFRIEND_CONTEXT_DIR: AgentSharedMemory/temporary/aifriend/chats
+          AIFRIEND_MEDIA_DIR: /tmp/aifriend-media
         run: |
           IFS=',' read -r -a command_ids <<< "$GROQ_COMMAND_IDS"
           for command_id in "${command_ids[@]}"; do

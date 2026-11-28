@@ -40,3 +40,28 @@ test("rejects malformed or oversized Telegram payloads", () => {
     action: "send_message", chat_id: 1, text: "hello", reply_to_message_id: 0
   }), /reply_to_message_id/);
 });
+
+test("validates OGG and MP3 voice reply commands without allowing path traversal", () => {
+  for (const voicePath of ["layla-tg-124.ogg", "layla-tg-125.mp3"]) {
+    assert.deepEqual(validateCommand("tg-voice", {
+      action: "send_voice",
+      chat_id: 123,
+      voice_path: voicePath,
+      caption: "Голосовой ответ",
+      reply_to_message_id: 77
+    }), {
+      action: "send_voice",
+      chat_id: 123,
+      voice_path: voicePath,
+      caption: "Голосовой ответ",
+      reply_to_message_id: 77
+    });
+  }
+  for (const voicePath of ["../layla.mp3", "folder/layla.ogg", "layla.wav", "C:\\\\temp\\\\x.mp3"]) {
+    assert.throws(() => validateCommand("tg-voice", {
+      action: "send_voice",
+      chat_id: 123,
+      voice_path: voicePath
+    }), /voice_path/);
+  }
+});
