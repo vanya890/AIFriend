@@ -54,7 +54,6 @@ test("summarizes update diagnostics without exposing message bodies or chat iden
   assert.equal(JSON.stringify(result).includes("-100"), false);
 });
 
-
 test("accepts anonymous channel-authored messages in discussion threads", () => {
   assert.equal(isIncomingMessage({
     from: { id: 136817688, is_bot: true, username: "Channel_Bot" },
@@ -62,6 +61,16 @@ test("accepts anonymous channel-authored messages in discussion threads", () => 
     chat: { id: -1003167126457, type: "supergroup" },
     message_thread_id: 1316,
     text: "Тест 7"
+  }), true);
+});
+
+test("accepts channel-authored discussion messages when Telegram omits thread metadata", () => {
+  assert.equal(isIncomingMessage({
+    from: { id: 136817688, is_bot: true, username: "Channel_Bot" },
+    sender_chat: { id: -1002025597419, type: "channel", title: "Test channel" },
+    chat: { id: -1003167126457, type: "supergroup" },
+    photo: [{ file_id: "private-file-id" }],
+    caption: "Тест 10"
   }), true);
 });
 
