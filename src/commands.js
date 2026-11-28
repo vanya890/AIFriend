@@ -37,7 +37,7 @@ export function validateCommand(commandId, command) {
   const voicePath = command.voice_path;
   if (typeof voicePath !== "string" || voicePath !== voicePath.split(/[\\/]/u).at(-1) ||
       !/^[A-Za-z0-9_.-]{1,180}\.ogg$/u.test(voicePath)) {
-    throw new Error("voice_path must be a safe local .ogg filename");
+    throw new Error("voice_path must be a safe local .ogg or .mp3 filename");
   }
   const caption = command.caption == null ? "" : command.caption;
   if (typeof caption !== "string" || caption.length > 1024) {
