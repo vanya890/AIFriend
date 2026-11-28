@@ -174,3 +174,6 @@ export function getMediaReference(message) {
   }
   return null;
 }
+
+// Backward-compatible export for existing integrations and tests.
+export const getImageReference = getMediaReference;
