@@ -13,6 +13,7 @@ const PRIVATE_REPO = process.env.AIFRIEND_RUNTIME_DIR || path.join(MAIN_REPO, "A
 const CONTEXT_DIR = process.env.AIFRIEND_CONTEXT_DIR || path.join(PRIVATE_REPO, "temporary/aifriend/chats");
 const COMMAND_DIR = process.env.AIFRIEND_COMMAND_DIR || path.join(PRIVATE_REPO, "temporary/aifriend/commands");
 const RUNTIME_DIR = path.join(PRIVATE_REPO, "temporary/aifriend/runtime");
+const RAW_UPDATE_DIR = process.env.AIFRIEND_RAW_UPDATE_DIR || path.join(PRIVATE_REPO, "temporary/aifriend/raw-updates");
 const SESSION_FILE = path.join(RUNTIME_DIR, "session.json");
 const SESSION_MINUTES = boundedInteger(process.env.AIFRIEND_SESSION_MINUTES, 18, 1, 18);
 const POLL_SECONDS = boundedInteger(process.env.AIFRIEND_POLL_SECONDS, 8, 1, 45);
@@ -249,6 +250,7 @@ async function main() {
   await fs.mkdir(CONTEXT_DIR, { recursive: true });
   await fs.mkdir(COMMAND_DIR, { recursive: true });
   await fs.mkdir(RUNTIME_DIR, { recursive: true });
+  await fs.mkdir(RAW_UPDATE_DIR, { recursive: true });
   await fs.mkdir(path.join(COMMAND_DIR, "sent"), { recursive: true });
   await fs.mkdir(path.join(COMMAND_DIR, "failed"), { recursive: true });
   await fs.mkdir(path.join(COMMAND_DIR, "processing"), { recursive: true });
