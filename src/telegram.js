@@ -52,8 +52,8 @@ export async function sendMessage(chatId, text, replyToMessageId = null) {
 export async function sendVoice(chatId, voicePath, caption = "", replyToMessageId = null, options = {}) {
   const directory = path.resolve(options.directory || process.env.AIFRIEND_MEDIA_DIR || "/tmp/aifriend-media");
   const filename = path.basename(String(voicePath || ""));
-  if (!filename || filename !== voicePath || !filename.endsWith(".ogg")) {
-    throw new Error("Voice path must be a local .ogg filename");
+  if (!filename || filename !== voicePath || !/\\.(ogg|mp3)$/i.test(filename)) {
+    throw new Error("Voice path must be a local .ogg or .mp3 filename");
   }
   const filePath = path.resolve(directory, filename);
   if (!filePath.startsWith(directory + path.sep)) throw new Error("Voice path escapes the media directory");
@@ -62,7 +62,8 @@ export async function sendVoice(chatId, voicePath, caption = "", replyToMessageI
 
   const form = new FormData();
   form.append("chat_id", String(chatId));
-  form.append("voice", new Blob([bytes], { type: "audio/ogg" }), filename);
+  const mimeType = filename.toLowerCase().endsWith(".mp3") ? "audio/mpeg" : "audio/ogg";
+  form.append("voice", new Blob([bytes], { type: mimeType }), filename);
   if (caption) form.append("caption", String(caption).slice(0, 1024));
   if (replyToMessageId) {
     form.append("reply_parameters", JSON.stringify({
