@@ -672,6 +672,34 @@ export default {
         }
       });
     }
+    if (request.method === "POST" && url.pathname === "/admin/register-webhook") {
+      const authorization = request.headers.get("authorization") || "";
+      const suppliedToken = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
+      if (!constantTimeEqual(env.ADMIN_SETUP_TOKEN, suppliedToken)) return json({ error: "unauthorized" }, 401);
+      if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_WEBHOOK_SECRET) return json({ error: "telegram_secrets_missing" }, 503);
+      const registered = await telegramApi(env, "setWebhook", {
+        url: new URL("/telegram/webhook", request.url).toString(),
+        secret_token: env.TELEGRAM_WEBHOOK_SECRET,
+        allowed_updates: ["message", "edited_message"],
+        drop_pending_updates: false
+      });
+      await env.DB.prepare(
+        "INSERT INTO control_state (key, value, updated_at) VALUES ('telegram_webhook', 'registered', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at"
+      ).bind(new Date().toISOString()).run();
+      return json({ ok: Boolean(registered), webhook_registered: true });
+    }
+    if (request.method === "GET" && url.pathname === "/admin/webhook-status") {
+      const authorization = request.headers.get("authorization") || "";
+      const suppliedToken = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
+      if (!constantTimeEqual(env.ADMIN_SETUP_TOKEN, suppliedToken)) return json({ error: "unauthorized" }, 401);
+      const info = await telegramApi(env, "getWebhookInfo", {});
+      return json({
+        url_configured: Boolean(info.url),
+        pending_update_count: Number(info.pending_update_count || 0),
+        last_error_date: info.last_error_date || null,
+        last_error_message: info.last_error_message || null
+      });
+    }
     if (request.method !== "POST" || url.pathname !== "/telegram/webhook") return json({ error: "not_found" }, 404);
     if (!constantTimeEqual(env.TELEGRAM_WEBHOOK_SECRET, request.headers.get("x-telegram-bot-api-secret-token"))) {
       return json({ error: "unauthorized" }, 401);
