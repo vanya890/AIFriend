@@ -160,6 +160,18 @@ export function getMediaReference(message) {
     const item = message[field];
     if (item && item.file_id) return { file_id: item.file_id, file_unique_id: item.file_unique_id || null, media_type: kind, mime_type: item.mime_type || "video/mp4" };
   }
+  for (const [field, kind, mime] of [["voice", "voice", "audio/ogg"], ["audio", "audio", "audio/mpeg"]]) {
+    const item = message[field];
+    if (item?.file_id) {
+      return {
+        file_id: item.file_id,
+        file_unique_id: item.file_unique_id || null,
+        media_type: kind,
+        mime_type: item.mime_type || mime,
+        duration: item.duration || null
+      };
+    }
+  }
   const document = message.document;
   if (document && /^video\/(mp4|webm|quicktime|x-matroska)$/i.test(document.mime_type || "")) {
     return { file_id: document.file_id, file_unique_id: document.file_unique_id || null, media_type: "video_document", mime_type: document.mime_type };
@@ -170,6 +182,15 @@ export function getMediaReference(message) {
       file_unique_id: document.file_unique_id || null,
       media_type: "document",
       mime_type: document.mime_type
+    };
+  }
+  if (document && /^audio\/(ogg|mpeg|mp4|wav|x-wav|flac|webm|aac|x-m4a)$/i.test(document.mime_type || "")) {
+    return {
+      file_id: document.file_id,
+      file_unique_id: document.file_unique_id || null,
+      media_type: "audio_document",
+      mime_type: document.mime_type,
+      duration: document.duration || null
     };
   }
   return null;
