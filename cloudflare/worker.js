@@ -187,7 +187,7 @@ export function selectGroqModel({ hasImage = false } = {}) {
   return hasImage ? DEFAULT_VISION_MODEL : DEFAULT_TEXT_MODEL;
 }
 
-function audioFilename(mimeType) {
+export function audioFilename(mimeType) {
   const mime = String(mimeType || "").toLowerCase();
   return ({
     "audio/ogg": "voice.ogg",
