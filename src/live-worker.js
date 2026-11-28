@@ -34,16 +34,35 @@ function isMissing(error) {
 }
 
 async function git(directory, args) {
-  return execFileAsync("git", args, {
-    cwd: directory,
-    maxBuffer: 8 * 1024 * 1024,
-    env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }
-  });
+  const details = { stage: "git", directory: path.basename(directory), args };
+  console.log(JSON.stringify({ ...details, phase: "start" }));
+  try {
+    const result = await execFileAsync("git", args, {
+      cwd: directory,
+      maxBuffer: 8 * 1024 * 1024,
+      timeout: 45_000,
+      killSignal: "SIGTERM",
+      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }
+    });
+    console.log(JSON.stringify({ ...details, phase: "completed" }));
+    return result;
+  } catch (error) {
+    console.error(JSON.stringify({
+      ...details,
+      phase: "failed",
+      error_type: error.name || "Error",
+      error_code: error.code || null,
+      timed_out: Boolean(error.killed)
+    }));
+    throw error;
+  }
 }
 
 async function refreshRepo(directory, branch) {
+  console.log(JSON.stringify({ stage: "refresh_repo", directory: path.basename(directory), phase: "start" }));
   await git(directory, ["fetch", "origin", branch]);
   await git(directory, ["rebase", "origin/" + branch]);
+  console.log(JSON.stringify({ stage: "refresh_repo", directory: path.basename(directory), phase: "completed" }));
 }
 
 async function commitAndPush(directory, branch, paths, message) {
@@ -276,14 +295,18 @@ async function main() {
   try {
     let consecutivePollErrors = 0;
     while (Date.now() < stopAt) {
+      console.log(JSON.stringify({ stage: "pre_poll_refresh", phase: "start", poll: totals.polls + 1 }));
       await refreshRepo(MAIN_REPO, "main");
       await refreshRepo(PRIVATE_REPO, "aifriend-runtime");
+      console.log(JSON.stringify({ stage: "pre_poll_refresh", phase: "completed", poll: totals.polls + 1 }));
 
       const remainingSeconds = Math.max(0, Math.floor((stopAt - Date.now()) / 1000));
       const timeoutSeconds = Math.min(POLL_SECONDS, remainingSeconds);
       let collection;
       try {
+        console.log(JSON.stringify({ stage: "telegram_poll", phase: "start", poll: totals.polls + 1, timeout_seconds: timeoutSeconds }));
         collection = await collectOnce({ timeoutSeconds });
+        console.log(JSON.stringify({ stage: "telegram_poll", phase: "completed", poll: totals.polls + 1, received_updates: collection.received_updates }));
         consecutivePollErrors = 0;
       } catch (error) {
         consecutivePollErrors++;
