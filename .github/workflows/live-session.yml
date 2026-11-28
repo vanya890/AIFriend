@@ -122,10 +122,20 @@ jobs:
           AIFRIEND_RUNTIME_DIR: AgentSharedMemory
           AIFRIEND_CONTEXT_DIR: AgentSharedMemory/temporary/aifriend/chats
           AIFRIEND_RAW_UPDATE_DIR: AgentSharedMemory/temporary/aifriend/raw-updates
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
         run: |
           npm run check
           npm test
           node src/replay-raw-updates.js 380080417 380080418
+
+      - name: Upload replayed Telegram images
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: telegram-media-replay-${{ github.run_id }}
+          path: /tmp/aifriend-media/
+          if-no-files-found: ignore
+          retention-days: 1
 
       - name: Persist private chat context
         run: |
