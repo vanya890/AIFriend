@@ -7,7 +7,8 @@ import {
   memoryOwnerKey,
   sanitizeMemoryUpdate,
   trimConversationContext,
-  selectGroqModel
+  selectGroqModel,
+  audioFilename
 } from "../cloudflare/worker.js";
 
 test("webhook secret comparison rejects missing, mismatched and partial secrets", () => {
@@ -121,4 +122,14 @@ test("bounds rolling context and applies separate Groq text and vision routes", 
   assert.equal(trimConversationContext(messages, 12)[0].content, "48");
   assert.equal(selectGroqModel({ hasImage: false }), "openai/gpt-oss-120b");
   assert.equal(selectGroqModel({ hasImage: true }), "qwen/qwen3.8-27b");
+});
+
+test("maps Telegram audio MIME types to recognizable transcription filenames", () => {
+  assert.equal(audioFilename("audio/ogg"), "voice.ogg");
+  assert.equal(audioFilename("audio/mpeg"), "voice.mp3");
+  assert.equal(audioFilename("audio/mp4"), "voice.m4a");
+  assert.equal(audioFilename("audio/wav"), "voice.wav");
+  assert.equal(audioFilename("audio/flac"), "voice.flac");
+  assert.equal(audioFilename("audio/webm"), "voice.webm");
+  assert.equal(audioFilename("application/octet-stream"), null);
 });
