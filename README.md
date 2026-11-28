@@ -90,6 +90,10 @@ Private messages, linked discussion-group message bodies, sender metadata, file 
 - Never construct or expose a tokenized Telegram download URL. Do not claim media was analyzed unless the actual image or extracted video frames were loaded into the model's visual context.
 - Durable visual descriptions belong in the separate private media-memory file, never in the public shared memory.
 
+## Cloudflare runtime
+
+The event-driven Telegram runtime is being migrated to Cloudflare Workers, Queues, Durable Objects and EU-jurisdiction D1. See [`docs/cloudflare-runtime.md`](docs/cloudflare-runtime.md) for the deployed resources, required secrets and webhook activation procedure. Do not disable the Actions collector until the webhook and live message tests are verified.
+
 ## Voice, speech and Layla
 
 AIFriend's automatic assistant persona is **Layla**: confident, cheeky, cynical, sarcastic and lightly tsundere, while remaining considerate when a person needs real help.
