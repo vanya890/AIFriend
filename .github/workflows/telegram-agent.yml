@@ -163,6 +163,12 @@ jobs:
         with:
           node-version: 22
 
+      - name: Install FFmpeg for replayed video frame extraction
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends ffmpeg
+          ffmpeg -version | head -n 1
+
       - name: Validate replay request and replay archived updates
         env:
           AIFRIEND_RUNTIME_DIR: AgentSharedMemory
