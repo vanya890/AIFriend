@@ -1,0 +1,203 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import {
+  buildGroqMessages,
+  buildMediaParts,
+  callGroq,
+  hasReplyToMessage,
+  isEligibleGroqEvent,
+  makeGroqCommandId,
+  prepareGroqCommands,
+  selectRepresentativeFrameFiles
+} from "../src/groq-worker.js";
+
+function privateEvent(overrides = {}) {
+  return {
+    update_id: 501,
+    event_id: "telegram:123:77",
+    chat_id: 123,
+    message_id: 77,
+    type: "private_message",
+    role: "user",
+    text: "Привет",
+    content_type: "text",
+    sender: { display_name: "Пользователь", username: "tester" },
+    ...overrides
+  };
+}
+
+test("only private messages and group discussion comments enter Groq processing", () => {
+  assert.equal(isEligibleGroqEvent(privateEvent()), true);
+  assert.equal(isEligibleGroqEvent(privateEvent({ type: "channel_post" })), false);
+  assert.equal(isEligibleGroqEvent(privateEvent({
+    type: "discussion_message",
+    sender: { display_name: "Channel", sender_chat: { type: "channel" } }
+  })), false);
+  assert.equal(isEligibleGroqEvent(privateEvent({
+    sender: { display_name: "Bot", is_bot: true }
+  })), false);
+});
+
+test("Groq command IDs are deterministic and Telegram-update based", () => {
+  assert.equal(makeGroqCommandId(privateEvent()), "tg-501");
+  assert.throws(() => makeGroqCommandId(privateEvent({ update_id: -1 })), /update_id/);
+});
+
+test("selects at most three representative video frames in chronological order", () => {
+  assert.deepEqual(selectRepresentativeFrameFiles(["a.jpg", "b.jpg"]), ["a.jpg", "b.jpg"]);
+  assert.deepEqual(selectRepresentativeFrameFiles([
+    "1.jpg", "2.jpg", "3.jpg", "4.jpg", "5.jpg", "6.jpg", "7.jpg", "8.jpg"
+  ]), ["1.jpg", "4.jpg", "8.jpg"]);
+});
+
+test("attaches image data from a safe local filename", async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "aifriend-groq-media-"));
+  try {
+    await fs.writeFile(path.join(directory, "frame.jpg"), Buffer.from("test-image"));
+    const event = privateEvent({
+      media: { status: "available", path: "frame.jpg", media_type: "photo" }
+    });
+    const parts = await buildMediaParts(event, directory);
+    assert.equal(parts.length, 1);
+    assert.equal(parts[0].type, "image_url");
+    assert.match(parts[0].image_url.url, /^data:image\/jpeg;base64,/);
+    assert.deepEqual(await buildMediaParts(privateEvent({
+      media: { status: "available", path: "../outside.jpg" }
+    }), directory), []);
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("builds isolated chat history and attaches media only to the current event", () => {
+  const event = privateEvent();
+  const context = {
+    messages: [
+      { role: "user", event_id: "old", message_id: 1, text: "Старое сообщение", sender: { display_name: "Другой" } },
+      event
+    ]
+  };
+  const media = [{ type: "image_url", image_url: { url: "data:image/jpeg;base64,abc" } }];
+  const messages = buildGroqMessages(context, event, media);
+  assert.equal(messages[0].role, "system");
+  assert.equal(messages[1].role, "user");
+  assert.match(messages[1].content, /Старое сообщение/);
+  assert.equal(messages[2].content.length, 2);
+  assert.equal(messages[2].content[1].type, "image_url");
+});
+
+test("detects an earlier bot reply to the same Telegram message", () => {
+  assert.equal(hasReplyToMessage({
+    messages: [{ role: "assistant", reply_to_message_id: 77 }]
+  }, 77), true);
+  assert.equal(hasReplyToMessage({
+    messages: [{ role: "assistant", reply_to_message_id: 78 }]
+  }, 77), false);
+});
+
+test("calls the OpenAI-compatible Groq Chat Completions endpoint", async () => {
+  let request;
+  const result = await callGroq([{ role: "user", content: "Hello" }], {
+    apiKey: "test-secret",
+    model: "openai/gpt-oss-120b",
+    fetchImpl: async (url, options) => {
+      request = { url, options };
+      return {
+        ok: true,
+        async json() {
+          return { choices: [{ message: { content: "Hello back" } }] };
+        }
+      };
+    }
+  });
+  assert.equal(result, "Hello back");
+  assert.equal(request.url, "https://api.groq.com/openai/v1/chat/completions");
+  assert.equal(request.options.headers.authorization, "Bearer test-secret");
+  assert.equal(JSON.parse(request.options.body).model, "openai/gpt-oss-120b");
+});
+
+test("prepares a private send command and does not generate it twice", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "aifriend-groq-"));
+  const contextDirectory = path.join(root, "chats");
+  const commandDirectory = path.join(root, "commands");
+  try {
+    await fs.mkdir(contextDirectory, { recursive: true });
+    const event = privateEvent();
+    await fs.writeFile(path.join(contextDirectory, "123.json"), JSON.stringify({
+      chat_id: 123,
+      messages: [event],
+      pending: [event]
+    }));
+    let requests = 0;
+    const fetchImpl = async () => {
+      requests++;
+      return {
+        ok: true,
+        async json() {
+          return { choices: [{ message: { content: "Добрый день!" } }] };
+        }
+      };
+    };
+    const first = await prepareGroqCommands({
+      contextDirectory,
+      commandDirectory,
+      apiKey: "test-secret",
+      fetchImpl
+    });
+    assert.deepEqual(first.commandIds, ["tg-501"]);
+    assert.equal(first.stats.prepared, 1);
+    const command = JSON.parse(await fs.readFile(path.join(commandDirectory, "tg-501.json"), "utf8"));
+    assert.deepEqual(command, {
+      action: "send_message",
+      chat_id: 123,
+      text: "Добрый день!",
+      reply_to_message_id: 77
+    });
+
+    const second = await prepareGroqCommands({
+      contextDirectory,
+      commandDirectory,
+      apiKey: "test-secret",
+      fetchImpl
+    });
+    assert.deepEqual(second.commandIds, []);
+    assert.equal(requests, 1);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test("records an explicit no-reply decision without sending a Telegram command", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "aifriend-groq-"));
+  const contextDirectory = path.join(root, "chats");
+  const commandDirectory = path.join(root, "commands");
+  try {
+    await fs.mkdir(contextDirectory, { recursive: true });
+    const event = privateEvent({ type: "discussion_message" });
+    await fs.writeFile(path.join(contextDirectory, "123.json"), JSON.stringify({
+      chat_id: 123,
+      messages: [event],
+      pending: [event]
+    }));
+    const result = await prepareGroqCommands({
+      contextDirectory,
+      commandDirectory,
+      apiKey: "test-secret",
+      fetchImpl: async () => ({
+        ok: true,
+        async json() {
+          return { choices: [{ message: { content: "NO_REPLY" } }] };
+        }
+      })
+    });
+    assert.deepEqual(result.commandIds, []);
+    assert.equal(result.stats.ignored, 1);
+    await fs.access(path.join(commandDirectory, "ignored", "tg-501.json"));
+    await assert.rejects(fs.access(path.join(commandDirectory, "tg-501.json")), { code: "ENOENT" });
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
