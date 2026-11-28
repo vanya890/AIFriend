@@ -59,7 +59,7 @@ Private messages, linked discussion-group message bodies, sender metadata, file 
 
 - Images are downloaded into a temporary directory and uploaded as GitHub Actions artifacts named telegram-media-<run_id> with one-day retention.
 - Supported images: Telegram photos and image documents in JPEG, PNG, GIF, or WebP, up to 8 MiB.
-- The private context retains Telegram file_id, allowing an authorized workflow to call Telegram getFile again if the artifact expires. Never construct or expose a tokenized Telegram file URL.
+- The private context retains Telegram file_id for identification. This version relies on the one-day Actions artifact for visual access; it does not yet include a command to re-download old images from Telegram. Never construct or expose a tokenized Telegram file URL.
 - Do not claim an image was analyzed unless the actual image was loaded into the model's visual context.
 - Durable image descriptions belong in the separate private media-memory file, never in the public shared memory.
 
