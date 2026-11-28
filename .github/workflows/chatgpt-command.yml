@@ -8,7 +8,15 @@ permissions:
   contents: write
 
 concurrency:
-  group: aifriend-runtime-context
+  group: >-
+    ${{ (
+      github.event.issue.pull_request == null &&
+      github.event.issue.number == 32 &&
+      github.event.issue.title == '[aifriend-control] Telegram Session Control' &&
+      github.event.issue.user.login == 'vanya890' &&
+      github.event.comment.user.login == 'vanya890' &&
+      contains(github.event.comment.body, '"action":"execute_private_command"')
+    ) && 'aifriend-runtime-context' || format('aifriend-ignored-{0}', github.run_id) }}
   cancel-in-progress: false
 
 jobs:
