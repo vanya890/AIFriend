@@ -43,7 +43,7 @@ For an archived replay, post a comment to that same control Issue with the exact
 `{"action":"replay_archived_updates","update_ids":[380080422]}`.
 Validate update IDs before posting. Replay comments share the Live Worker concurrency group but do not cancel an active live session.
 
-Legacy `[aifriend-session]` and `[aifriend-replay]` Issues remain temporarily supported by the workflow for migration. Do not create them. Legacy trigger Issues are automatically closed whether the job succeeds or fails. If the permanent control Issue is missing or closed, find and reopen the existing Issue #32; do not create another duplicate.
+Legacy `[aifriend-session]` and `[aifriend-replay]` Issue triggers are retired. The workflow no longer listens to Issue creation, and the old trigger Issues have been closed. Do not create them. If the permanent control Issue is missing or closed, find and reopen the existing Issue #32; do not create another duplicate.
 
 Do not create a new session trigger for every message or every outgoing reply. The worker remains active for up to 18 minutes and polls the private command queue throughout that window.
 
