@@ -137,6 +137,7 @@ export async function recordBotReply(chatId, message, options = {}) {
     source: "telegram_bot",
     message_id: message.message_id,
     text: message.text || "",
+    content_type: message.content_type || "text",
     date: message.date,
     reply_to_message_id: message.reply_to_message?.message_id || null,
     status: "sent"
