@@ -6,7 +6,10 @@ const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 const DEFAULT_TEXT_MODEL = "openai/gpt-oss-120b";
 const DEFAULT_VISION_MODEL = "qwen/qwen3.8-27b";
 const MAX_EVENTS_PER_RUN = 10;
-const MAX_CONTEXT_MESSAGES = 50;
+const MAX_CONTEXT_MESSAGES = 12;
+const MAX_MEDIA_CONTEXT_MESSAGES = 6;
+const MAX_HISTORY_MESSAGE_CHARS = 800;
+const MAX_CURRENT_MESSAGE_CHARS = 3000;
 const MAX_REPLY_LENGTH = 4096;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 
@@ -67,7 +70,7 @@ export function makeGroqCommandId(event) {
 export function isEligibleGroqEvent(event) {
   if (!event || !["private_message", "discussion_message"].includes(event.type)) return false;
   if (!Number.isSafeInteger(Number(event.chat_id)) || !Number.isSafeInteger(Number(event.message_id))) return false;
-  if (event.sender?.sender_chat?.type === "channel") return false;
+  if (event.sender?.sender_chat) return false;
   if (event.sender?.is_bot === true || event.sender?.is_bot === "true") return false;
   return true;
 }
@@ -135,8 +138,12 @@ function displaySender(event) {
     "Участник чата";
 }
 
-function messageText(entry) {
-  if (typeof entry?.text === "string" && entry.text.length) return entry.text;
+function messageText(entry, isCurrent = false) {
+  if (typeof entry?.text === "string" && entry.text.length) {
+    const limit = isCurrent ? MAX_CURRENT_MESSAGE_CHARS : MAX_HISTORY_MESSAGE_CHARS;
+    if (entry.text.length <= limit) return entry.text;
+    return entry.text.slice(0, limit).trimEnd() + "…";
+  }
   const contentType = asString(entry?.content_type) || "unknown";
   return `[Сообщение без текста или подписи. Тип содержимого Telegram: ${contentType}.]`;
 }
@@ -163,8 +170,9 @@ ${messageText(entry)}`;
 }
 
 export function buildGroqMessages(context, event, mediaParts = []) {
+  const contextLimit = mediaParts.length ? MAX_MEDIA_CONTEXT_MESSAGES : MAX_CONTEXT_MESSAGES;
   const recent = Array.isArray(context?.messages)
-    ? context.messages.slice(-MAX_CONTEXT_MESSAGES)
+    ? context.messages.slice(-contextLimit)
     : [];
   const isCurrent = item => item.event_id === event.event_id ||
     (Number(item.message_id) === Number(event.message_id) &&
