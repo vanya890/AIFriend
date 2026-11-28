@@ -66,12 +66,43 @@ test("uses a known message_thread_id when the direct parent is unavailable", () 
   assert.equal(resolved.message_thread_id, 700);
 });
 
-test("does not associate unrelated discussion-group messages with a channel post", () => {
+test("resolves anonymous channel-authored messages when Telegram omits reply and thread metadata", () => {
   const state = emptyState();
   linkAutomaticForward(state, automaticForward());
   const resolved = resolveDiscussionThread(state, {
     chat: { id: -100200 },
     message_id: 704,
+    sender_chat: { id: -100100, type: "channel" },
+    photo: [{}],
+    caption: "Тест 10"
+  });
+  assert.equal(resolved.post_key, "-100100:42");
+  assert.equal(resolved.discussion_root_id, 700);
+  assert.equal(state.discussions["-100200"].message_links["704"].post_key, "-100100:42");
+});
+
+test("does not guess between multiple posts from the same channel", () => {
+  const state = emptyState();
+  linkAutomaticForward(state, automaticForward());
+  linkAutomaticForward(state, automaticForward({ message_id: 800, forward_origin: {
+    type: "channel",
+    chat: { id: -100100, title: "Channel" },
+    message_id: 43
+  } }));
+  const resolved = resolveDiscussionThread(state, {
+    chat: { id: -100200 },
+    message_id: 801,
+    sender_chat: { id: -100100, type: "channel" }
+  });
+  assert.equal(resolved, null);
+});
+
+test("does not associate unrelated discussion-group messages with a channel post", () => {
+  const state = emptyState();
+  linkAutomaticForward(state, automaticForward());
+  const resolved = resolveDiscussionThread(state, {
+    chat: { id: -100200 },
+    message_id: 802,
     reply_to_message: { message_id: 9999 }
   });
   assert.equal(resolved, null);
@@ -81,7 +112,7 @@ test("can recover a thread link from an embedded automatic-forward parent", () =
   const state = emptyState();
   const resolved = resolveDiscussionThread(state, {
     chat: { id: -100200 },
-    message_id: 705,
+    message_id: 803,
     reply_to_message: automaticForward()
   });
   assert.equal(resolved.post_key, "-100100:42");

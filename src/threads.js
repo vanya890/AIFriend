@@ -102,6 +102,20 @@ export function resolveDiscussionThread(state, message) {
       chat: message.reply_to_message.chat || message.chat
     });
   }
+
+  // Some channel-authored messages in non-forum discussion groups have neither
+  // reply_to_message nor message_thread_id. Associate them only when sender_chat
+  // identifies a channel with exactly one known post in this discussion chat.
+  if (!thread && validId(message.sender_chat?.id)) {
+    const candidates = new Map();
+    for (const known of Object.values(links)) {
+      if (Number(known.channel_id) === Number(message.sender_chat.id)) {
+        candidates.set(known.post_key, known);
+      }
+    }
+    if (candidates.size === 1) thread = [...candidates.values()][0];
+  }
+
   if (!thread) return null;
 
   const resolved = {
