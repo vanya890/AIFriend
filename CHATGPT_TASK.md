@@ -81,6 +81,8 @@ At each ChatGPT execution, read:
 
 Select public and private pending events whose update_id is not present in processed.json.update_ids. Process them chronologically and keep each event isolated to its chat or discussion thread.
 
+Groq automatic replies use the same command ID format `tg-<update_id>` as manual ChatGPT replies. Before composing a reply, inspect `commands/sent/`, `commands/processing/`, `commands/failed/`, `commands/ignored/`, and the queued command file. A sent marker means the event has already received a bot response: ChatGPT may still analyze it, but must not send a duplicate. A `NO_REPLY` marker records Groq's decision not to answer and does not prevent ChatGPT from handling the event manually when explicitly asked.
+
 ## Interpreting Telegram message content
 
 - Read `content_type`, `text`, and `text_source` together. Text and captions are preserved exactly; formatting entities are available in `entities`.
