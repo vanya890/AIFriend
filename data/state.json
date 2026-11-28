@@ -1,11 +1,51 @@
 {
   "schema_version": 1,
-  "offset": 380080403,
-  "channels": {},
-  "posts": {},
-  "discussions": {},
+  "offset": 380080411,
+  "channels": {
+    "-1002025597419": {
+      "id": -1002025597419,
+      "title": "Шизофрения завтра@",
+      "username": "cody890nal",
+      "last_seen_at": "2026-11-28T14:27:48.292Z"
+    }
+  },
+  "posts": {
+    "-1002025597419:2727": {
+      "messages": [
+        {
+          "type": "channel_post",
+          "text": "Тест",
+          "message_id": 2727,
+          "date": 1795875564,
+          "from": "Шизофрения завтра@"
+        }
+      ],
+      "discussion_chat_id": -1003167126457,
+      "discussion_root_id": 1316,
+      "discussion_title": "Шизофрения завтра Chat"
+    }
+  },
+  "discussions": {
+    "-1003167126457": {
+      "title": "Шизофрения завтра Chat",
+      "last_seen_at": "2026-11-28T14:27:48.292Z"
+    }
+  },
   "private_chats": {},
-  "inbox": [],
+  "inbox": [
+    {
+      "update_id": 380080409,
+      "type": "channel_post",
+      "channel_id": -1002025597419,
+      "channel_title": "Шизофрения завтра@",
+      "channel_username": "cody890nal",
+      "post_id": 2727,
+      "text": "Тест",
+      "date": 1795875564,
+      "received_at": "2026-11-28T14:27:48.293Z",
+      "status": "pending"
+    }
+  ],
   "memory": {
     "summary": "",
     "facts": [],
@@ -15,7 +55,15 @@
     380080399,
     380080400,
     380080401,
-    380080402
+    380080402,
+    380080403,
+    380080404,
+    380080405,
+    380080406,
+    380080407,
+    380080408,
+    380080409,
+    380080410
   ],
   "threads": {}
 }
