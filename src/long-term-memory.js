@@ -83,10 +83,16 @@ export function formatLongTermMemory(memory) {
   return parts.join("\n");
 }
 
-function belongsToMemoryOwner(entry, event) {
+function belongsToMemoryOwner(entry, event, ownerMessageIds = null) {
   if (event.type === "private_message") return entry.role === "user" || entry.role === "assistant";
-  if (entry.role === "assistant") return true;
-  return Number(entry.sender?.user_id) === Number(event.sender?.user_id);
+  const senderId = Number(event?.sender?.user_id);
+  if (!Number.isSafeInteger(senderId) || senderId <= 0) return false;
+  if (entry.role === "user") return Number(entry.sender?.user_id) === senderId;
+  if (entry.role === "assistant") {
+    return ownerMessageIds instanceof Set &&
+      ownerMessageIds.has(Number(entry.reply_to_message_id));
+  }
+  return false;
 }
 
 export function shouldConsolidateLongTermMemory(event, context, memory) {
@@ -100,8 +106,13 @@ export function shouldConsolidateLongTermMemory(event, context, memory) {
 }
 
 export function buildMemoryConsolidationMessages(event, context, memory) {
-  const messages = (Array.isArray(context?.messages) ? context.messages : [])
-    .filter(entry => belongsToMemoryOwner(entry, event))
+  const sourceMessages = Array.isArray(context?.messages) ? context.messages : [];
+  const ownerMessageIds = new Set(sourceMessages
+    .filter(entry => entry.role === "user" && belongsToMemoryOwner(entry, event))
+    .map(entry => Number(entry.message_id))
+    .filter(Number.isSafeInteger));
+  const messages = sourceMessages
+    .filter(entry => belongsToMemoryOwner(entry, event, ownerMessageIds))
     .slice(-40)
     .map(entry => ({
       role: entry.role === "assistant" ? "assistant" : "user",
