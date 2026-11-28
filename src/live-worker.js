@@ -76,7 +76,7 @@ async function persistPrivate(message) {
   return commitAndPush(
     PRIVATE_REPO,
     "aifriend-runtime",
-    ["temporary/aifriend/chats", "temporary/aifriend/commands", "temporary/aifriend/runtime"],
+    ["temporary/aifriend/chats", "temporary/aifriend/commands", "temporary/aifriend/runtime", "temporary/aifriend/raw-updates"],
     message
   );
 }
