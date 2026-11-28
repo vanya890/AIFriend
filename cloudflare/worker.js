@@ -490,14 +490,18 @@ async function processMessageEvent(event, env) {
     let sent;
     let deliveredAs = "text";
     if (event.media?.kind === "audio" && ["en", "ar"].includes(language) && reply.length <= MAX_TTS_CHARS) {
+      let audio = null;
       try {
-        const audio = await tryGroqTts(reply, language, env);
-        if (audio) {
-          sent = await sendTelegramAudioDocument(event.chatId, event.messageId, audio, reply, env);
-          deliveredAs = "audio_document";
-        }
+        audio = await tryGroqTts(reply, language, env);
       } catch (error) {
-        console.warn(JSON.stringify({ event: "tts_fallback_to_text", error_type: error?.name || "Error" }));
+        // Synthesis failure is safe to fall back from because nothing was sent yet.
+        console.warn(JSON.stringify({ event: "tts_generation_fallback_to_text", error_type: error?.name || "Error" }));
+      }
+      if (audio) {
+        // Once the Telegram send starts, its outcome may be uncertain. Do not send
+        // a second text message on a transport error or a lost confirmation.
+        sent = await sendTelegramAudioDocument(event.chatId, event.messageId, audio, reply, env);
+        deliveredAs = "audio_document";
       }
     }
     if (!sent) sent = await sendTelegramText(event.chatId, event.messageId, reply, env);
@@ -592,14 +596,25 @@ async function enqueueWebhookUpdate(update, env) {
   const inserted = await env.DB.prepare(
     "INSERT OR IGNORE INTO inbox (update_id, chat_id, received_at, status) VALUES (?, ?, ?, 'queued')"
   ).bind(update.update_id, String(chat.id), new Date().toISOString()).run();
-  if (Number(inserted.meta?.changes || 0) === 0) return { duplicate: true };
+  const isNew = Number(inserted.meta?.changes || 0) > 0;
+  if (!isNew) {
+    const current = await env.DB.prepare(
+      "SELECT status FROM inbox WHERE update_id = ?"
+    ).bind(update.update_id).first();
+    // Re-enqueue unclaimed updates. A duplicate Queue delivery is harmless because
+    // both the Durable Object and the final D1 tables are idempotent. This closes
+    // the crash window between the first D1 insert and Queue.send().
+    if (!current || current.status !== "queued") return { duplicate: true };
+  }
   try {
     await env.EVENTS.send({ update });
   } catch (error) {
-    await env.DB.prepare("DELETE FROM inbox WHERE update_id = ?").bind(update.update_id).run();
+    if (isNew) {
+      await env.DB.prepare("DELETE FROM inbox WHERE update_id = ?").bind(update.update_id).run();
+    }
     throw error;
   }
-  return { queued: true };
+  return isNew ? { queued: true } : { duplicate_requeued: true };
 }
 
 export class ChatActor {
