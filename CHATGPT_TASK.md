@@ -1,6 +1,6 @@
 # AIFriend: ChatGPT request-based and manual-operation protocol
 
-Use the current ChatGPT model as the only reasoning and vision layer. Do not call OpenAI API, do not create another LLM, and do not move AI inference into GitHub Actions.
+Use Groq as AIFriend's primary automatic language-model provider inside one-shot GitHub Actions. Keep ChatGPT available for manual advanced reasoning and vision work. Do not call the OpenAI API: ChatGPT is used through the current ChatGPT session, not through an API key.
 
 ## Operating model
 
