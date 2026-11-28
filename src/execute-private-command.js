@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { sendMessage } from "./telegram.js";
+import { sendMessage, sendVoice } from "./telegram.js";
 import { recordBotReply } from "./context.js";
 import { validateCommand } from "./commands.js";
 import { safeErrorDetail } from "./error-details.js";
@@ -8,17 +8,12 @@ import { safeErrorDetail } from "./error-details.js";
 const commandId = process.env.AIFRIEND_COMMAND_ID || "";
 const commandDirectory = process.env.AIFRIEND_COMMAND_DIR;
 const contextDirectory = process.env.AIFRIEND_CONTEXT_DIR;
+const mediaDirectory = process.env.AIFRIEND_MEDIA_DIR || "/tmp/aifriend-media";
 const stage = process.env.AIFRIEND_COMMAND_STAGE || "send";
 
-if (!/^[A-Za-z0-9_-]{1,100}$/.test(commandId)) {
-  throw new Error("Invalid AIFRIEND_COMMAND_ID");
-}
-if (!commandDirectory || !contextDirectory) {
-  throw new Error("Missing private command/context directory");
-}
-if (!["claim", "send"].includes(stage)) {
-  throw new Error("AIFRIEND_COMMAND_STAGE must be claim or send");
-}
+if (!/^[A-Za-z0-9_-]{1,100}$/.test(commandId)) throw new Error("Invalid AIFRIEND_COMMAND_ID");
+if (!commandDirectory || !contextDirectory) throw new Error("Missing private command/context directory");
+if (!["claim", "send"].includes(stage)) throw new Error("AIFRIEND_COMMAND_STAGE must be claim or send");
 
 const commandPath = path.join(commandDirectory, `${commandId}.json`);
 const processingDirectory = path.join(commandDirectory, "processing");
@@ -29,13 +24,8 @@ const failedPath = path.join(failedDirectory, `${commandId}.json`);
 const sentPath = path.join(sentDirectory, `${commandId}.json`);
 
 async function exists(filePath) {
-  try {
-    await fs.access(filePath);
-    return true;
-  } catch (error) {
-    if (error.code === "ENOENT") return false;
-    throw error;
-  }
+  try { await fs.access(filePath); return true; }
+  catch (error) { if (error.code === "ENOENT") return false; throw error; }
 }
 
 async function writeJsonAtomic(filePath, value) {
@@ -49,11 +39,8 @@ async function writeJsonAtomic(filePath, value) {
 }
 
 async function removeIfExists(filePath) {
-  try {
-    await fs.unlink(filePath);
-  } catch (error) {
-    if (error.code !== "ENOENT") throw error;
-  }
+  try { await fs.unlink(filePath); }
+  catch (error) { if (error.code !== "ENOENT") throw error; }
 }
 
 async function markUnknown(error, reason = "Telegram did not provide a confirmed send result.") {
@@ -75,20 +62,13 @@ async function markUnknown(error, reason = "Telegram did not provide a confirmed
 
 if (await exists(sentPath)) {
   const previous = JSON.parse(await fs.readFile(sentPath, "utf8"));
-  console.log(JSON.stringify({
-    status: "already_sent",
-    command_id: commandId,
-    message_id: previous.message_id
-  }));
+  console.log(JSON.stringify({ status: "already_sent", command_id: commandId, message_id: previous.message_id }));
   process.exit(0);
 }
 
 if (await exists(failedPath)) {
   const previous = JSON.parse(await fs.readFile(failedPath, "utf8"));
-  console.log(JSON.stringify({
-    status: previous.status || "already_failed",
-    command_id: commandId
-  }));
+  console.log(JSON.stringify({ status: previous.status || "already_failed", command_id: commandId }));
   process.exit(0);
 }
 
@@ -119,7 +99,6 @@ if (stage === "claim") {
     console.log(JSON.stringify({ status: "delivery_unknown", command_id: commandId }));
     process.exit(0);
   }
-
   await writeJsonAtomic(processingPath, {
     command_id: commandId,
     status: "sending",
@@ -129,31 +108,28 @@ if (stage === "claim") {
   process.exit(0);
 }
 
-if (!(await exists(processingPath))) {
-  throw new Error("Command has no persisted processing marker; refusing to send");
-}
+if (!(await exists(processingPath))) throw new Error("Command has no persisted processing marker; refusing to send");
 
 let sent;
 try {
-  sent = await sendMessage(
-    command.chat_id,
-    command.text,
-    command.reply_to_message_id
-  );
+  sent = command.action === "send_voice"
+    ? await sendVoice(command.chat_id, command.voice_path, command.caption, command.reply_to_message_id, { directory: mediaDirectory })
+    : await sendMessage(command.chat_id, command.text, command.reply_to_message_id);
 } catch (error) {
   await fs.mkdir(failedDirectory, { recursive: true });
   await markUnknown(error);
-  console.log(JSON.stringify({
-    status: "delivery_unknown",
-    command_id: commandId,
-    error_type: error?.name || "Error"
-  }));
+  console.log(JSON.stringify({ status: "delivery_unknown", command_id: commandId, error_type: error?.name || "Error" }));
   process.exit(0);
 }
 
+const replyText = command.action === "send_voice"
+  ? (command.caption || "[Голосовой ответ Layla]")
+  : (sent.text || command.text);
+
 await recordBotReply(command.chat_id, {
   message_id: sent.message_id,
-  text: sent.text || command.text,
+  text: replyText,
+  content_type: command.action === "send_voice" ? "voice" : "text",
   date: sent.date,
   reply_to_message: command.reply_to_message_id == null
     ? null
@@ -164,14 +140,11 @@ await fs.mkdir(sentDirectory, { recursive: true });
 await writeJsonAtomic(sentPath, {
   command_id: commandId,
   chat_id: command.chat_id,
+  action: command.action,
   message_id: sent.message_id,
   sent_at: new Date().toISOString()
 });
 await removeIfExists(processingPath);
 await removeIfExists(commandPath);
 
-console.log(JSON.stringify({
-  status: "sent",
-  command_id: commandId,
-  message_id: sent.message_id
-}));
+console.log(JSON.stringify({ status: "sent", command_id: commandId, message_id: sent.message_id, action: command.action }));
