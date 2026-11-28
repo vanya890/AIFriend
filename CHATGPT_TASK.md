@@ -54,6 +54,19 @@ At each ChatGPT execution, read:
 
 Select public and private pending events whose update_id is not present in processed.json.update_ids. Process them chronologically and keep each event isolated to its chat or discussion thread.
 
+## Channel posts and linked discussion threads
+
+A channel post and its automatic forward into the linked discussion group are two Telegram updates representing one logical post. Never treat them as two prompts and never reply to the automatic forward.
+
+- The canonical post identity is `channel_id:post_id`. Read its current text and metadata from `data/state.json.posts[canonical_post_key]`. A later `edited_channel_post` updates that same canonical record; it is not a new unrelated post and does not by itself justify a reply.
+- The automatic forward has type `discussion_post_link`. It is stored in the private discussion chat as context-only, not as a pending prompt. Its `channel_thread` field links the channel post to the discussion group root.
+- A real comment has type `discussion_message`. Use its `channel_thread` object to identify the exact channel post and discussion root. This object contains `channel_id`, `channel_post_id`, `discussion_chat_id`, `discussion_root_id`, and `post_key`.
+- Replies to comments inherit the same `channel_thread` link from the parent comment. Use the linked group chat's private context to read the root and relevant parent/comment messages. Do not mix comments from another root or another channel post.
+- When answering a channel comment, send to `discussion_chat_id` and set `reply_to_message_id` to the actual comment's `message_id`. Do not send the answer into the broadcast channel.
+- A `channel_post` or `edited_channel_post` is content to understand, not an invitation to publish a comment. Respond only to a distinct user comment when a response is warranted, or when the user explicitly asks for a channel-post reply.
+- Before writing a command, deduplicate by the comment's `update_id` and stable event identity `telegram:<discussion_chat_id>:<message_id>`. Check sent, failed, and queued command markers. Never create a second reply because the same post appears in both the channel and its linked group.
+- If `channel_thread` is absent, do not guess which post the group message belongs to. Treat it as an unlinked group message and reply only when its own context clearly warrants it.
+
 Read the full 50-message rolling context for the relevant chat before responding. Never mix private chats, channels, or unrelated discussion threads.
 
 For private_message, the destination is exactly that event's numeric chat_id. For discussion_message, use the event's chat_id and reply to its reply_to_message_id when appropriate. Treat discussion_post_link as thread-root context, not as a user message requiring a reply. Never route a private reply to a channel or group.

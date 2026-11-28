@@ -29,6 +29,19 @@ GitHub Actions is a transport/runtime layer. It does not generate replies or wak
 - Disable bot privacy mode in @BotFather if the bot must receive ordinary group messages, not only commands and replies.
 - A user must open the bot and send /start before the bot can send them private replies.
 
+## Channel post and discussion correlation
+
+- One logical channel post is identified by `channel_id:post_id`.
+- Telegram automatically forwards each channel post into the linked discussion group. AIFriend stores that forwarded message as a context-only discussion root, not as a second prompt.
+- Comments and nested replies inherit the root's canonical channel-post identity through the discussion group's message-ID map.
+- The public repository stores only IDs and the channel's own post content. Discussion comment text, authors and reply context stay in the private runtime repository.
+- Edited channel posts update the existing canonical post record. They are not treated as a second post.
+- ChatGPT replies to a comment in the linked discussion group, replying to that comment's message ID. It never replies to the automatic forward itself.
+
+## Historical messages
+
+Telegram Bot API does not expose a method for listing or reading old chat history. Admin rights allow the bot to receive new group messages, but do not grant an archive-reading method. Existing history must be supplied through a Telegram Desktop JSON export (export the channel and, separately, its linked discussion group). No user-account session, MTProto login, or userbot is used. Historical export import is a separate operation and must be validated against the actual export before it is applied; never upload private discussion history into this public repository.
+
 ## Required GitHub settings
 
 - Enable GitHub Actions.

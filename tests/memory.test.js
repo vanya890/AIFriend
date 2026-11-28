@@ -36,3 +36,20 @@ test("post history is keyed and appended", () => {
   rememberMessage(state, "-100:5", { text: "hello" });
   assert.equal(state.posts["-100:5"].messages[0].text, "hello");
 });
+
+
+test("edited channel posts update their canonical record instead of duplicating it", () => {
+  const state = emptyState();
+  rememberMessage(state, "-100123:45", {
+    type: "channel_post",
+    message_id: 45,
+    text: "original"
+  });
+  rememberMessage(state, "-100123:45", {
+    type: "edited_channel_post",
+    message_id: 45,
+    text: "edited"
+  });
+  assert.equal(state.posts["-100123:45"].messages.length, 1);
+  assert.equal(state.posts["-100123:45"].messages[0].text, "edited");
+});
