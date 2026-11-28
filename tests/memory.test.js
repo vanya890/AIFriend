@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { emptyState, normalizeState, wasProcessed, markProcessed, rememberMessage } from "../src/memory.js";
+import { emptyState, normalizeState, wasProcessed, markProcessed, rememberMessage, getProcessedUpdateIds } from "../src/memory.js";
 
 test("state starts with initialized inbox and memory", () => {
   const state = emptyState();
@@ -29,6 +29,14 @@ test("update ids are tracked", () => {
   assert.equal(wasProcessed(state, 12), false);
   markProcessed(state, 12);
   assert.equal(wasProcessed(state, 12), true);
+});
+
+test("processed update ledger is read from the canonical state", () => {
+  const state = emptyState();
+  markProcessed(state, 41);
+  markProcessed(state, 42);
+  assert.deepEqual(getProcessedUpdateIds(state), [41, 42]);
+  assert.deepEqual(getProcessedUpdateIds({}), []);
 });
 
 test("post history is keyed and appended", () => {

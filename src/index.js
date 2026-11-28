@@ -1,22 +1,16 @@
-import fs from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { getUpdates } from "./telegram.js";
-import { loadState, saveState, wasProcessed, markProcessed, rememberMessage } from "./memory.js";
+import { loadState, saveState, wasProcessed, markProcessed, rememberMessage, getProcessedUpdateIds } from "./memory.js";
 import { saveTelegramImage } from "./media.js";
 import { appendChatContext, getImageReference, pruneProcessedPending } from "./context.js";
 import { channelPostKey, linkAutomaticForward, resolveDiscussionThread } from "./threads.js";
 
 export async function collectOnce({ timeoutSeconds = 0 } = {}) {
   const state = await loadState();
-  let processedUpdateIds = [];
-  try {
-    const ledger = JSON.parse(await fs.readFile("data/processed.json", "utf8"));
-    processedUpdateIds = Array.isArray(ledger.update_ids) ? ledger.update_ids : [];
-  } catch (error) {
-    if (error.code !== "ENOENT") throw error;
-  }
-
-  const prunedPending = await pruneProcessedPending(process.env.AIFRIEND_CONTEXT_DIR, processedUpdateIds);
+  const prunedPending = await pruneProcessedPending(
+    process.env.AIFRIEND_CONTEXT_DIR,
+    getProcessedUpdateIds(state)
+  );
   const updates = await getUpdates(state.offset, timeoutSeconds);
   let changed = false;
   let linkedDiscussionMessages = 0;
