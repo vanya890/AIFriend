@@ -51,7 +51,7 @@ test("classifies private text messages and audio messages without inventing text
       voice: { file_id: "voice-file", mime_type: "audio/ogg", duration: 4 }
     }
   });
-  assert.equal(voice.text, "");
+  assert.match(voice.text, /аудиосообщение/u);
   assert.equal(voice.media.kind, "audio");
   assert.equal(voice.media.fileId, "voice-file");
 });
