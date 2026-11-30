@@ -69,6 +69,22 @@ After a successful registration and a live message test, delete \`ADMIN_SETUP_TO
 - Uncertain Telegram send results are marked \`delivery_unknown\` and are not blindly retried.
 - Queue consumer retries failed dispatches and sends exhausted messages to \`aifriend-dead-letter\`.
 
+
+## Telegram update coverage
+
+The webhook subscribes to every update type listed by the current Bot API, including channel posts and edits, ordinary and Business messages, guest messages, reactions, callback and inline queries, widget queries, membership and join-request changes, boosts, polls, payment updates, subscriptions, and bot-management events.
+
+- New and edited channel posts are passed to Groq. Replies are published as new channel posts, so the bot needs administrator permission to post messages in the channel.
+- Edited messages and posts update the existing context record instead of creating a second copy.
+- Ordinary group messages are processed even without a direct mention. Linked channel discussion comments retain their channel-post thread; unlinked group messages get an independent group context.
+- Channel posts, assistant messages, and reactions use an outbound-message check to prevent the bot from replying to its own messages.
+- message_reaction, message_reaction_count, and chat_member require administrator rights and explicit webhook subscription. Join-request updates require can_invite_users; boost updates require administrator rights.
+- Inline queries require inline mode to be enabled in BotFather. Guest messages require guest-query support. Business messages require an active Business connection and the rights granted by that connection. Widget queries are answered only for widgets that can send queries.
+- Poll state, poll answers, selected inline results, paid-media receipts, subscriptions, managed-bot notifications, and stopped-generation notifications are consumed and recorded as observed where Telegram does not provide a safe in-chat reply target.
+- Shipping and pre-checkout queries are explicitly rejected. The Worker does not approve payments without a configured payment provider and verification pipeline.
+
+Telegram only sends events the bot is permitted to receive. An update type in allowed_updates does not bypass Telegram privacy rules, administrator requirements, BotFather feature switches, Business connection permissions, or the user's own access settings.
+
 ## Migration
 
 Do not disable the existing GitHub Actions collector before the Cloudflare secrets are configured, Telegram's webhook is registered, and actual text + voice messages have been tested. Telegram's \`getUpdates\` long polling and webhook delivery are mutually exclusive. After webhook activation, the old collector must not be used; GitHub Actions remains available for CI and manually queued ChatGPT operations.
