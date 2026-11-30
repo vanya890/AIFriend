@@ -206,7 +206,7 @@ test("turns reactions and callback presses into contextual events", () => {
       chat: { id: -100300, type: "supergroup" },
       message_id: 88,
       user: { id: 501, first_name: "Tester" },
-      new_reaction: [{ type: "emoji", emoji: "👍" }]
+      new_reaction: [{ type: { type: "emoji", emoji: "👍" } }]
     }
   });
   assert.equal(reaction.kind, "message");
