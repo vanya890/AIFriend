@@ -956,6 +956,10 @@ async function processTelegramUpdate(update, env) {
   const updateType = getTelegramUpdateType(update);
   const payload = update?.[updateType] || {};
 
+  if (updateType === "business_connection" && payload.is_enabled !== true) {
+    await setInboxStatus(env, updateId, "observed");
+    return;
+  }
   if (updateType === "shipping_query") {
     await telegramApi(env, "answerShippingQuery", {
       shipping_query_id: payload.id, ok: false,
