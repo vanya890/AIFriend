@@ -17,6 +17,7 @@ on:
       - ".github/workflows/private-message-tests.yml"
       - ".github/workflows/live-session.yml"
       - "src/**"
+      - "cloudflare/**"
       - "tests/**"
       - "package.json"
   workflow_dispatch:
