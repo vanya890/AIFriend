@@ -4,25 +4,21 @@ Telegram AI assistant: Groq powers automatic replies, while ChatGPT remains avai
 
 ## Architecture
 
-1. AIFriend uses **one-shot GitHub Actions workers only**. There is no long-running process, continuous poller, or scheduled Telegram collection.
-2. The collector calls Telegram `getUpdates` with `timeout=0`, persists currently available updates and then exits.
-3. When `GROQ_API_KEY` is configured, Groq processes pending private messages and discussion comments, including available images and representative video frames. Generated replies use the existing private command, claim, and send pipeline.
-4. ChatGPT remains available for manual advanced reasoning, full visual analysis, reviewing Groq responses, and sending manually prepared replies. ChatGPT is not an automatic API fallback.
-5. Archived updates can be replayed by a separate one-shot request. Groq only runs as part of an explicitly requested collection; it does not wake itself or poll Telegram in the background.
+1. The live Telegram runtime is Cloudflare Worker `aifriend-runtime` with a Telegram webhook, Cloudflare Queue, one Durable Object per chat or event actor, and EU-jurisdiction D1.
+2. The webhook subscribes to all currently supported Telegram Bot API update types. Message events include private messages, group messages, channel posts and edits, Business messages, and guest messages. Other updates include reactions, callbacks, inline/widget queries, membership changes, boosts, polls, and payment notifications.
+3. Groq generates automatic replies. Channel posts receive new channel posts as replies; group messages are considered even without a direct mention. Bot-authored outgoing messages are identified to prevent reply loops.
+4. ChatGPT remains available for manual advanced reasoning, full visual analysis, reviewing Groq responses, and explicitly requested manual operations.
+5. GitHub Actions is used for CI and manual administration. The legacy `getUpdates` collector must not run while the Telegram webhook is active.
 
-A worker runs only after an explicit request. If nobody requests collection, AIFriend does not poll Telegram in the background. Without `GROQ_API_KEY`, collection still works and the messages remain available for ChatGPT manual processing.
+The Worker processes every update type Telegram is allowed to deliver to this bot. Telegram permissions and BotFather feature settings still determine which events are actually available.
 
-## Requesting a worker
+## GitHub Actions and manual operations
 
-Use the single permanent control Issue: https://github.com/vanya890/AIFriend/issues/32, titled `[aifriend-control] Telegram Session Control`. Keep it open; do not create an Issue per message or command.
+Use the single permanent control Issue: https://github.com/vanya890/AIFriend/issues/32, titled [aifriend-control] Telegram Session Control.
 
-Post one of these compact JSON comments as `vanya890`:
-
-- Collect currently available Telegram updates: `{"action":"collect_updates"}`
-- Execute a private command after creating its JSON file: `{"action":"execute_private_command","command_id":"tg-123"}`
-- Replay archived update IDs: `{"action":"replay_archived_updates","update_ids":[123]}`
-
-Only comments by `vanya890` on Issue #32 trigger these operations. Every run performs one operation and exits. The collector can also be started manually with `workflow_dispatch`; manual dispatch does not enable continuous polling.
+- GitHub Actions runs CI and explicit manual operations only.
+- Do not request `collect_updates`: the legacy `getUpdates` collector is incompatible with the active Telegram webhook.
+- Manual private commands and archived update replays remain available through the existing control workflow. Never include private message text, chat IDs, file IDs, reply text, or credentials in public Issue comments.
 
 ## Required Telegram setup
 
@@ -92,7 +88,7 @@ Private messages, linked discussion-group message bodies, sender metadata, file 
 
 ## Cloudflare runtime
 
-The event-driven Telegram runtime is being migrated to Cloudflare Workers, Queues, Durable Objects and EU-jurisdiction D1. See [`docs/cloudflare-runtime.md`](docs/cloudflare-runtime.md) for the deployed resources, required secrets and webhook activation procedure. Do not disable the Actions collector until the webhook and live message tests are verified.
+The active event-driven Telegram runtime runs on Cloudflare Workers, Queues, Durable Objects and EU-jurisdiction D1. See [`docs/cloudflare-runtime.md`](docs/cloudflare-runtime.md) for the deployed resources, required secrets and webhook activation procedure. Do not disable the Actions collector until the webhook and live message tests are verified.
 
 ## Voice, speech and Layla
 
