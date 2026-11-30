@@ -148,7 +148,7 @@ function displayUser(user, fallback = "Участник Telegram") {
 function reactionDescription(reactions = []) {
   if (!Array.isArray(reactions)) return "";
   return reactions.map(item => {
-    const reaction = item?.type || {};
+    const reaction = item?.type && typeof item.type === "object" ? item.type : item || {};
     const label = reaction.emoji || reaction.custom_emoji_id || reaction.type || "реакция";
     const count = Number(item?.total_count || item?.count || 0);
     return String(label) + (count ? " × " + count : "");
