@@ -4,10 +4,13 @@ AIFriend's event-driven runtime is hosted on Cloudflare.
 
 ## Current release status
 
-- Production Worker `aifriend-runtime` is active at version **#14** (2026-12-03).
+- Production Worker `aifriend-runtime` is active at version **#15**, version ID `16f7a05e-2c55-440b-8e98-eda62a970511`, deployed 2026-12-03. Deployment ID: `8c43e276-188c-4d7d-9263-abc39cd73dc8`.
 - The user confirmed that the channel-comment routing fix works: direct channel updates are context-only, while the automatic forward in the linked discussion group receives Layla's reply.
-- GitHub `dev` branch `cloudflare/worker.js` contains a separate development implementation and is not identical to production v14.
-- The integrated development branch contains D1 RAG, isolated per-user memory, response-style guardrails, strict secret redaction and expanded Telegram update handling. These changes are not deployed; production remains on Worker v14. GitHub Actions remains the CI and manual-administration plane; Telegram message delivery is handled by the Worker.
+- GitHub `main` and `dev` are synchronized at commit `bec158b` after merging PR #45. The deployed Worker source matches the repository file.
+- Version #15 adds D1 RAG, isolated per-user memory, response-style guardrails, strict secret redaction and expanded Telegram update handling. GitHub Actions remains the CI and manual-administration plane; Telegram message delivery is handled by the Worker.
+- Worker bindings, compatibility date/flags, D1, Queue and Durable Object namespace were preserved. Both RAG indexes already exist in production D1.
+- The active Telegram webhook subscription was not changed. A fresh Telegram message/comment test against version #15 is still pending.
+- PR #45 is merged; there are no open PRs. Historical remote feature branches that are not merged into `main` were preserved rather than deleted.
 
 ## Deployed resources
 
@@ -29,7 +32,7 @@ Open Cloudflare Dashboard → Workers & Pages → \`aifriend-runtime\` → Setti
 - \`TELEGRAM_BOT_TOKEN\`: token from BotFather.
 - \`GROQ_API_KEY\`: Groq API key.
 - \`TELEGRAM_WEBHOOK_SECRET\`: a generated secret used to authenticate Telegram webhook requests.
-- \`ADMIN_SETUP_TOKEN\`: is not currently configured. It is a temporary bootstrap secret only if webhook re-registration is deliberately required; remove it immediately after that operation.
+- \`ADMIN_SETUP_TOKEN\`: is not currently configured. Add it only if webhook re-registration is deliberately required, then remove it immediately.
 
 Do not put any of these values in GitHub files, Issues, workflow inputs, commits, chat messages, or logs.
 
@@ -72,44 +75,67 @@ After any deliberate webhook recovery, delete \`ADMIN_SETUP_TOKEN\` from Worker 
 
 ## Runtime behavior
 
-The file `cloudflare/worker.js` on branch `dev` is the integrated development implementation and is not identical to production Worker version #14. Before deploying it, run the full test suite, review D1 migrations, preserve existing bindings, deploy the exact tested source and verify the resulting Worker version. Do not overwrite the live runtime.
+Production Worker `aifriend-runtime` version **#15** is active. The deployed source is the same `cloudflare/worker.js` committed to GitHub `main` and `dev`. The upload replaced script content only; existing bindings, compatibility date/flags, D1 database, Queue and Durable Object namespace were preserved.
 
-- Webhook validates Telegram's \`X-Telegram-Bot-Api-Secret-Token\` header before queuing data.
+- Webhook validates Telegram's `X-Telegram-Bot-Api-Secret-Token` header before queuing data.
 - Direct `channel_post` and `edited_channel_post` updates are context-only. The automatic forward into the linked discussion group is processed as the post's root; Layla replies to that root inside the discussion group, so Telegram renders the answer as a comment rather than a standalone channel post.
-- Production v14 uses D1 for inbox/outbox delivery state, messages, thread_links and long_term_memory. It supplies up to 12 recent messages plus lexically selected memory facts. The user_memory and conversation_summaries tables exist, but the v14 Worker does not yet use the newer per-user profile and RAG pipeline. The Queue buffers work; a Durable Object serializes processing per chat.
-- Routine text uses openai/gpt-oss-120b and automatically falls back to openai/gpt-oss-20b after primary-model retries. Production v14 uses the normal text route for legacy memory consolidation. The development per-user memory pipeline uses 20B directly to control cost. Images use qwen/qwen3.8-27b; voice messages are transcribed with whisper-large-v3-turbo.
-- Groq Speech-to-Text uses whisper-large-v3-turbo for normal voice messages. Add the caption /translate or “Переведи на английский” to use the audio/translations endpoint with whisper-large-v3; this translation endpoint returns English text and is intentionally not called for ordinary voice messages.
-- Groq Orpheus TTS supports English and Saudi Arabic only and accepts up to 200 characters. It returns WAV; the Worker sends it as a clearly labelled audio document. Russian voice messages are transcribed, but responses remain text because Orpheus does not support Russian.
-- Videos are identified and stored as context metadata but the first Cloudflare runtime does not extract video frames. Layla must not claim to have watched a video.
-- DEV ONLY, not deployed: one Layla identity spans all chats. Per-user memory is keyed by Telegram user ID and consolidates after 20 new messages from that account across chats. The same user's profile follows them between private conversations; private user profiles are not injected into group replies.
-- DEV ONLY, not deployed: RAG v1 retrieves up to 20 older messages from the same chat, thread and Telegram sender, joins the original Layla reply, ranks candidates locally and injects at most three relevant snippets. Retrieval uses D1 only: no embeddings, Vectorize, Workers AI or extra Groq call.
-- DEV ONLY, not deployed: cross-user memory retrieval is disabled. Another participant's private profile is never loaded into the current user's prompt. Shared global memory is not used by automatic replies.
-- DEV ONLY, not deployed: each chat or discussion thread has its own rolling Summary. After 45 new context rows, the oldest 20 are summarized into a cumulative Summary (up to 4000 characters), while the latest 25 messages remain verbatim in the model prompt. Original messages remain in D1. A 500-message local buffer is used by the GitHub Actions fallback path.
-- DEV ONLY, not deployed: strict secrets (passwords, API keys, tokens, cookies, OTPs, private keys, seed/recovery phrases and payment data) are redacted before text updates are queued or archived, and are excluded from memory and summaries. Voice audio still passes to STT before the resulting transcript is redacted.
-- DEV ONLY, not deployed: up to eight relevant facts from the current user's private profile and three relevant same-sender history snippets may be injected. Explicit clear-memory requests delete the current owner's private profile and current thread Summary without another Groq call.
-- DEV ONLY, not deployed: ordinary replies use a smaller dynamic token budget, while explicit research/calculation requests retain a larger budget. Exact one-word channel test posts are ignored before a Groq request.
-- DEV ONLY, not deployed: Layla's style prompt favors short replies to short messages, limits stacked metaphors and repeated rhetorical questions, and requires feminine grammatical self-reference.
-- Uncertain Telegram send results are marked \`delivery_unknown\` and are not blindly retried.
-- Queue consumer retries failed dispatches and sends exhausted messages to \`aifriend-dead-letter\`.
+- User comments are answered by replying to the comment's own Telegram message ID. Auxiliary callback/reaction events retain their original target.
+- D1 stores inbox/outbox delivery state, messages, `thread_links`, per-user profiles and per-thread summaries. The legacy `long_term_memory` table is retained as a migration source.
+- The latest 25 messages are passed verbatim, with a per-thread Summary for older context. Summary consolidation starts after 45 context rows and folds the oldest 20 rows into a cumulative Summary of up to 4000 characters.
+- Per-user profile memory is keyed by Telegram user ID, consolidates after 20 new messages and is injected only in that user's private chat. Group prompts never receive private profile facts.
+- RAG retrieves at most 20 older messages from the same chat, thread and sender, joins Layla's original reply, ranks locally and injects at most three relevant snippets. It uses indexed D1 queries only: no embeddings, Vectorize, Workers AI or additional Groq request for retrieval.
+- Cross-user memory retrieval and shared participant memory are disabled. One participant's private history is never loaded into another participant's prompt.
+- Strict secrets (passwords, API keys, tokens, cookies, OTPs, private keys, seed/recovery phrases and payment data) are redacted before updates enter the Queue and before transcripts/replies are stored. Voice audio still passes through STT before the resulting transcript is redacted.
+- Routine text uses `openai/gpt-oss-120b` with `openai/gpt-oss-20b` as the failure fallback. Per-user memory consolidation uses 20B directly to control cost. Images use `qwen/qwen3.8-27b`; voice messages use `whisper-large-v3-turbo`.
+- Ordinary replies have a dynamic token budget: short messages receive a small budget, while explicit research/calculation requests retain a larger one. Exact one-word channel test posts are ignored before a Groq request.
+- Layla's prompt favors concise, context-specific replies. Dry humor is optional, metaphors are not stacked, forced follow-up questions are discouraged, and feminine grammatical self-reference is required.
+- Groq Speech-to-Text uses `whisper-large-v3-turbo` for normal voice messages. Add the caption `/translate` or “Переведи на английский” to use the `audio/translations` endpoint with `whisper-large-v3`.
+- Groq Orpheus TTS supports English and Saudi Arabic only and accepts up to 200 characters. It returns WAV; the Worker sends it as a clearly labelled audio document. Russian voice messages are transcribed, but responses remain text.
+- Videos are identified and stored as context metadata; the Worker does not extract video frames. Layla must not claim to have watched a video.
+- Uncertain Telegram send results are marked `delivery_unknown` and are not blindly retried.
+- Queue consumer retries failed dispatches and sends exhausted messages to `aifriend-dead-letter`.
 
+The Worker upload succeeded and Cloudflare reports version #15 at 100% deployment. No Telegram update has yet exercised the new version end-to-end; a fresh user message and linked-channel post/comment test is still required.
 
-## Development Telegram update coverage
+## Telegram update support
 
-The integrated development Worker subscribes to the supported update types in TELEGRAM_ALLOWED_UPDATES, including channel posts and edits, ordinary and Business messages, guest messages, reactions, callback and inline queries, widget queries, membership and join-request changes, boosts, polls, payment updates, subscriptions, and bot-management events.
+Worker v15 code supports the update types listed in `TELEGRAM_ALLOWED_UPDATES`, including channel posts/edits, ordinary and Business messages, guest messages, reactions, callbacks, inline/widget queries, membership and join-request changes, boosts, polls, payment updates, subscriptions and bot-management events.
 
+- The active Telegram webhook subscription was deliberately left unchanged during this deployment. Only update types already subscribed by Telegram will arrive; auxiliary update types require a deliberate webhook re-registration.
 - Direct `channel_post` and `edited_channel_post` updates are stored as context-only and never trigger a standalone bot post in the broadcast channel.
 - The automatic forward of a new channel post into its linked discussion group becomes the processing root. Layla replies to that forwarded root message, which makes Telegram display the response as a comment under the original publication.
-- Production Worker `aifriend-runtime` is active at version #14 (2026-12-03). The user confirmed that its channel-comment routing fix works. The development source in `cloudflare/worker.js` is not deployed; secrets and bindings remain managed in Cloudflare and are never committed.
 - Edited messages and posts update the existing context record instead of creating a second copy.
 - Ordinary group messages are processed even without a direct mention. Linked channel discussion comments retain their channel-post thread; unlinked group messages get an independent group context.
-- Channel posts, assistant messages, and reactions use an outbound-message check to prevent the bot from replying to its own messages.
-- message_reaction, message_reaction_count, and chat_member require administrator rights and explicit webhook subscription. Join-request updates require can_invite_users; boost updates require administrator rights.
-- Inline queries require inline mode to be enabled in BotFather. Guest messages require guest-query support. Business messages require an active Business connection and the rights granted by that connection. Widget queries are answered only for widgets that can send queries.
-- Poll state, poll answers, selected inline results, paid-media receipts, subscriptions, managed-bot notifications, and stopped-generation notifications are consumed and recorded as observed where Telegram does not provide a safe in-chat reply target.
+- Channel posts, assistant messages and reactions use an outbound-message check to prevent the bot from replying to its own messages.
+- `message_reaction`, `message_reaction_count` and `chat_member` require administrator rights and explicit webhook subscription. Join-request updates require `can_invite_users`; boost updates require administrator rights.
+- Inline queries require inline mode in BotFather. Guest messages require guest-query support. Business messages require an active Business connection and its granted rights. Widget queries are answered only for widgets that can send queries.
+- Poll state, poll answers, selected inline results, paid-media receipts, subscriptions, managed-bot notifications and stopped-generation notifications are consumed and recorded as observed where Telegram does not provide a safe in-chat reply target.
 - Shipping and pre-checkout queries are explicitly rejected. The Worker does not approve payments without a configured payment provider and verification pipeline.
 
-Telegram only sends events the bot is permitted to receive. An update type in allowed_updates does not bypass Telegram privacy rules, administrator requirements, BotFather feature switches, Business connection permissions, or the user's own access settings.
+Telegram only sends events the bot is permitted to receive. An update type in `allowed_updates` does not bypass Telegram privacy rules, administrator requirements, BotFather feature switches, Business connection permissions or the user's own access settings.
 
 ## Migration
 
 The production webhook is active. The old GitHub Actions collector must remain disabled because Telegram webhook delivery and polling are mutually exclusive. Telegram's \`getUpdates\` long polling and webhook delivery are mutually exclusive. After webhook activation, the old collector must not be used; GitHub Actions remains available for CI and manually queued ChatGPT operations.
+
+## Workers Free budget
+
+The implementation deliberately stays within the existing Cloudflare product set. It does not add Vectorize, Workers AI, AI Search, R2 or another paid retrieval service.
+
+Current documented Workers Free limits:
+- Workers: 100,000 requests/day, 10 ms CPU per invocation and 50 subrequests per invocation.
+- D1: 5 million rows read/day, 100,000 rows written/day, 500 MB per database and 5 GB total account storage.
+- Queues: 10,000 operations/day; message retention is fixed at 24 hours on the Free plan.
+- SQLite-backed Durable Objects: 5 GB account storage and up to 100 Durable Object classes on the Free plan.
+
+Official references:
+- [Workers limits](https://developers.cloudflare.com/workers/platform/limits/)
+- [D1 pricing](https://developers.cloudflare.com/d1/platform/pricing/)
+- [D1 limits](https://developers.cloudflare.com/d1/platform/limits/)
+- [Queues pricing](https://developers.cloudflare.com/queues/platform/pricing/)
+- [Queues limits](https://developers.cloudflare.com/queues/platform/limits/)
+- [Durable Objects limits](https://developers.cloudflare.com/durable-objects/platform/limits/)
+
+The bot uses one Worker, one D1 database, one Queue and one SQLite Durable Object class. RAG retrieval is an indexed D1 query over at most 20 older messages and does not create embeddings or invoke another AI service. Profile and thread summaries run only at message-count thresholds and use the existing Groq integration, not Workers AI.
+
+The current production sample is small (six sent Outbox records and 38 stored message rows at the time of the audit). That is not an account-wide usage measurement. After deploying RAG, monitor D1 rows read/written, Queue operations and Worker CPU in the Cloudflare dashboard; if usage approaches the Free limits, reduce retrieval frequency/candidate count before considering an upgrade.
