@@ -4,8 +4,8 @@ AIFriend's event-driven runtime is hosted on Cloudflare.
 
 ## Current release status
 
-- Production Worker `aifriend-runtime` is active at version **#19**, version ID `2fc22205-adc3-4271-b93a-aed909d1f7aa`, deployed 2026-12-03. Deployment ID: `189f2a23-1e81-4557-9917-f3392179565d`.
-- The automatic-forward discussion routing remains unchanged. Worker v19 now requires comments on channel publications and adds multimodal image/audio/video analysis.
+- Production Worker `aifriend-runtime` is active at version **#20**, version ID `d21443f2-da73-433d-a16f-fedb902d73dc`, deployed 2026-12-03. Deployment ID: `f0bae06a-488d-4cdb-a702-8b0e5f04e1be`.
+- The automatic-forward discussion routing remains unchanged. Worker v20 adds periodic Telegram typing indicators; v19 introduced mandatory channel comments and multimodal image/audio/video analysis.
 - GitHub `main` and `dev` are synchronized after merging PR #50. The deployed Worker source matches `cloudflare/worker.js` on both branches.
 - Versions #15-#16 added D1 RAG, isolated per-user memory, response-style guardrails, strict secret redaction and nested/anonymous discussion-thread resolution. PR #49 introduced mandatory channel comments and media processing; PR #50 hardened video fallback and frame sampling. GitHub Actions remains the CI and manual-administration plane; Telegram delivery is handled by the Worker.
 - Worker bindings, compatibility date/flags, D1, Queue and Durable Object namespace were preserved. All three RAG/thread-resolution indexes already exist in production D1.
@@ -99,11 +99,11 @@ Production Worker `aifriend-runtime` version **#19** is active. The deployed sou
 - Uncertain Telegram send results are marked `delivery_unknown` and are not blindly retried.
 - Queue consumer retries failed dispatches and sends exhausted messages to `aifriend-dead-letter`.
 
-Worker v19 is deployed at 100%. `/health` is healthy; no new Telegram media post has yet exercised the deployed analysis path end-to-end.
+Worker v20 is deployed at 100%. `/health` is healthy; all seven bindings are preserved. Automated tests pass; the typing indicator's visual appearance still needs confirmation in a Telegram client.
 
 ## Telegram update support
 
-Worker v19 code supports the update types listed in `TELEGRAM_ALLOWED_UPDATES`, including channel posts/edits, ordinary and Business messages, guest messages, reactions, callbacks, inline/widget queries, membership and join-request changes, boosts, polls, payment updates, subscriptions and bot-management events.
+Worker v20 code supports the update types listed in `TELEGRAM_ALLOWED_UPDATES`, including channel posts/edits, ordinary and Business messages, guest messages, reactions, callbacks, inline/widget queries, membership and join-request changes, boosts, polls, payment updates, subscriptions and bot-management events.
 
 - The active Telegram webhook subscription was deliberately left unchanged during this deployment. Only update types already subscribed by Telegram will arrive; auxiliary update types require a deliberate webhook re-registration.
 - Direct `channel_post` and `edited_channel_post` updates are stored as context-only and never trigger a standalone bot post in the broadcast channel.

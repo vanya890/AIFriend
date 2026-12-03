@@ -80,7 +80,7 @@ The shared-memory token is used only by checkout/push operations against the pri
 - Private runtime repository: vanya890/AgentSharedMemory.
 - Runtime branch: aifriend-runtime.
 - Per-chat context: temporary/aifriend/chats/<chat_id>.json.
-- The legacy AgentSharedMemory collector retains a 500-message working buffer. The live production Worker v19 supplies 25 recent messages plus a per-thread Summary of older history.
+- The legacy AgentSharedMemory collector retains a 500-message working buffer. The live production Worker v20 supplies 25 recent messages plus a per-thread Summary of older history.
 - ChatGPT image descriptions are stored separately under temporary/aifriend/media-memory/<chat_id>.json. This avoids write conflicts between the Telegram worker and ChatGPT.
 - ChatGPT-owned outgoing commands: temporary/aifriend/commands/<command_id>.json.
 - Confirmed sends: temporary/aifriend/commands/sent/<command_id>.json.
@@ -109,7 +109,7 @@ Private messages, linked discussion-group message bodies, sender metadata, file 
 
 ## Cloudflare runtime
 
-The event-driven Telegram runtime runs on Cloudflare Workers, Queues, Durable Objects and EU-jurisdiction D1. See [`docs/cloudflare-runtime.md`](docs/cloudflare-runtime.md) for deployed resources, bindings and release status. Production is Worker v19. D1 RAG, isolated per-user memory, response-style guardrails, strict secret redaction, nested-comment resolution, automatic channel-post comments, multimodal image/audio/video processing and periodic Telegram typing indicators are deployed.
+The event-driven Telegram runtime runs on Cloudflare Workers, Queues, Durable Objects and EU-jurisdiction D1. See [`docs/cloudflare-runtime.md`](docs/cloudflare-runtime.md) for deployed resources, bindings and release status. Production is Worker v20. D1 RAG, isolated per-user memory, response-style guardrails, strict secret redaction, nested-comment resolution, automatic channel-post comments, multimodal image/audio/video processing and periodic Telegram typing indicators are deployed.
 
 ## Voice, speech and Layla
 
