@@ -4,13 +4,14 @@ AIFriend's event-driven runtime is hosted on Cloudflare.
 
 ## Current release status
 
-- Production Worker `aifriend-runtime` is active at version **#15**, version ID `16f7a05e-2c55-440b-8e98-eda62a970511`, deployed 2026-12-03. Deployment ID: `8c43e276-188c-4d7d-9263-abc39cd73dc8`.
+- Production Worker `aifriend-runtime` is active at version **#16**, version ID `5096f91f-f431-415a-ae4a-1d2daf75331d`, deployed 2026-12-03. Deployment ID: `cd529890-c7e9-4a3a-88e2-8d3e560397ea`.
 - The user confirmed that the channel-comment routing fix works: direct channel updates are context-only, while the automatic forward in the linked discussion group receives Layla's reply.
-- GitHub `main` and `dev` are synchronized at commit `bec158b` after merging PR #45. The deployed Worker source matches the repository file.
-- Version #15 adds D1 RAG, isolated per-user memory, response-style guardrails, strict secret redaction and expanded Telegram update handling. GitHub Actions remains the CI and manual-administration plane; Telegram message delivery is handled by the Worker.
-- Worker bindings, compatibility date/flags, D1, Queue and Durable Object namespace were preserved. Both RAG indexes already exist in production D1.
-- The active Telegram webhook subscription was not changed. A fresh Telegram message/comment test against version #15 is still pending.
-- PR #45 is merged; there are no open PRs. Historical remote feature branches that are not merged into `main` were preserved rather than deleted.
+- GitHub `main` and `dev` are synchronized after merging PR #47. The deployed Worker source matches the repository file.
+- Version #15 added D1 RAG, isolated per-user memory, response-style guardrails and strict secret redaction. Version #16 adds nested-comment and anonymous channel-author thread resolution. GitHub Actions remains the CI and manual-administration plane; Telegram message delivery is handled by the Worker.
+- Worker bindings, compatibility date/flags, D1, Queue and Durable Object namespace were preserved. All three RAG/thread-resolution indexes already exist in production D1.
+- The active Telegram webhook subscription was not changed. A fresh Telegram message/comment test against version #16 is still pending.
+- Two inbox records from 2026-11-28 were still marked queued despite having no linked message/outbox and exceeding the Queue's 24-hour Free retention. They were marked `expired` with `stale_queue_expired`; the audit rows were retained.
+- PRs #45, #46 and #47 are merged; there are no open PRs. Historical remote feature branches that are not merged into `main` were preserved rather than deleted.
 
 ## Deployed resources
 
@@ -75,11 +76,11 @@ After any deliberate webhook recovery, delete \`ADMIN_SETUP_TOKEN\` from Worker 
 
 ## Runtime behavior
 
-Production Worker `aifriend-runtime` version **#15** is active. The deployed source is the same `cloudflare/worker.js` committed to GitHub `main` and `dev`. The upload replaced script content only; existing bindings, compatibility date/flags, D1 database, Queue and Durable Object namespace were preserved.
+Production Worker `aifriend-runtime` version **#16** is active. The deployed source is the same `cloudflare/worker.js` committed to GitHub `main` and `dev`. The upload replaced script content only; existing bindings, compatibility date/flags, D1 database, Queue and Durable Object namespace were preserved.
 
 - Webhook validates Telegram's `X-Telegram-Bot-Api-Secret-Token` header before queuing data.
 - Direct `channel_post` and `edited_channel_post` updates are context-only. The automatic forward into the linked discussion group is processed as the post's root; Layla replies to that root inside the discussion group, so Telegram renders the answer as a comment rather than a standalone channel post.
-- User comments are answered by replying to the comment's own Telegram message ID. Auxiliary callback/reaction events retain their original target.
+- User comments are answered by replying to the comment's own Telegram message ID. Nested replies recover their thread from the stored parent message. Anonymous channel-authored messages without reply/thread metadata are mapped only when exactly one known post from that channel exists in the discussion group; ambiguous cases remain unlinked. Auxiliary callback/reaction events retain their original target.
 - D1 stores inbox/outbox delivery state, messages, `thread_links`, per-user profiles and per-thread summaries. The legacy `long_term_memory` table is retained as a migration source.
 - The latest 25 messages are passed verbatim, with a per-thread Summary for older context. Summary consolidation starts after 45 context rows and folds the oldest 20 rows into a cumulative Summary of up to 4000 characters.
 - Per-user profile memory is keyed by Telegram user ID, consolidates after 20 new messages and is injected only in that user's private chat. Group prompts never receive private profile facts.
@@ -95,11 +96,11 @@ Production Worker `aifriend-runtime` version **#15** is active. The deployed sou
 - Uncertain Telegram send results are marked `delivery_unknown` and are not blindly retried.
 - Queue consumer retries failed dispatches and sends exhausted messages to `aifriend-dead-letter`.
 
-The Worker upload succeeded and Cloudflare reports version #15 at 100% deployment. No Telegram update has yet exercised the new version end-to-end; a fresh user message and linked-channel post/comment test is still required.
+The Worker upload succeeded and Cloudflare reports version #16 at 100% deployment. No Telegram update has yet exercised the new version end-to-end; a fresh user message and linked-channel post/comment test is still required.
 
 ## Telegram update support
 
-Worker v15 code supports the update types listed in `TELEGRAM_ALLOWED_UPDATES`, including channel posts/edits, ordinary and Business messages, guest messages, reactions, callbacks, inline/widget queries, membership and join-request changes, boosts, polls, payment updates, subscriptions and bot-management events.
+Worker v16 code supports the update types listed in `TELEGRAM_ALLOWED_UPDATES`, including channel posts/edits, ordinary and Business messages, guest messages, reactions, callbacks, inline/widget queries, membership and join-request changes, boosts, polls, payment updates, subscriptions and bot-management events.
 
 - The active Telegram webhook subscription was deliberately left unchanged during this deployment. Only update types already subscribed by Telegram will arrive; auxiliary update types require a deliberate webhook re-registration.
 - Direct `channel_post` and `edited_channel_post` updates are stored as context-only and never trigger a standalone bot post in the broadcast channel.
@@ -139,3 +140,26 @@ Official references:
 The bot uses one Worker, one D1 database, one Queue and one SQLite Durable Object class. RAG retrieval is an indexed D1 query over at most 20 older messages and does not create embeddings or invoke another AI service. Profile and thread summaries run only at message-count thresholds and use the existing Groq integration, not Workers AI.
 
 The current production sample is small (six sent Outbox records and 38 stored message rows at the time of the audit). That is not an account-wide usage measurement. After deploying RAG, monitor D1 rows read/written, Queue operations and Worker CPU in the Cloudflare dashboard; if usage approaches the Free limits, reduce retrieval frequency/candidate count before considering an upgrade.
+
+## Repository branch audit
+
+The active long-lived branch structure is `main` + `dev`. Both are synchronized after PR #47; PRs #45, #46 and #47 are merged, and there are no open PRs.
+
+Seven remote branches were deleted because `git cherry` confirmed that their changes were already patch-equivalent to `main`:
+- `fix/aifriend-image-memory`
+- `cleanup/remove-retired-bootstrap-workflow`
+- `fix/control-issue-concurrency`
+- `fix/force-stop-legacy-live-worker`
+- `fix/initialize-raw-update-storage`
+- `fix/live-session-cancel-stale`
+- `fix/live-worker-diagnostics`
+
+Sixteen other remote branches remain because they contain unique commits. They are historical snapshots from the pre-Cloudflare GitHub Actions/Live Worker architecture. Whole-branch diffs against current `main` show that merging them would remove the current Cloudflare Worker and/or D1 schema. They were not merged or deleted.
+
+Grouped by purpose:
+- Legacy Groq-on-Actions automation: `feat/groq-primary`, `fix/groq-only-new-events`, `fix/groq-thread-context`
+- Video/FFmpeg experiments: `feature/video-visual-analysis`, `fix/video-replay-ffmpeg`
+- Raw update capture and replay workflows: `fix/raw-telegram-update-capture`, `fix/replay-archived-telegram-updates`, `fix/serialize-replay-workflow`, `fix/serialize-replay-workflow-ci`
+- Legacy worker, ingestion and manual-operation work: `cleanup/unify-one-shot-workers`, `docs/aifriend-single-control-issue`, `fix/anonymous-discussion-authors`, `fix/channel-comments-without-thread-id`, `fix/comment-ingestion-reliability`, `fix/private-telegram-send-diagnostics`, `restore/request-only-workers`
+
+The relevant discussion-thread logic from the current `src/threads.js` was adapted into Cloudflare Worker v16: nested replies inherit the stored parent thread, and anonymous channel-authored messages without thread metadata are mapped only when exactly one known post can match. Ambiguous cases remain unlinked. No unique branch work was discarded.
