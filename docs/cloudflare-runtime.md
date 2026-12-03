@@ -60,7 +60,7 @@ After a successful registration and a live message test, delete \`ADMIN_SETUP_TO
 
 ## Runtime behavior
 
-The tracked source snapshot is `cloudflare/worker.js`. Before changing production, update and test this file first, then deploy the exact tested source and verify the resulting Worker version. After a successful direct dashboard/API deployment, compare the deployed source with the repository copy. Do not edit the production Worker without synchronizing the repository.
+The file `cloudflare/worker.js` on branch `dev` is the development implementation and is not identical to production Worker version #14. Before deploying it, reconcile its changes against the live Worker, run the full test suite, deploy the exact tested source and verify the resulting Worker version. Do not overwrite either the production runtime or uncommitted local work during reconciliation.
 
 - Webhook validates Telegram's \`X-Telegram-Bot-Api-Secret-Token\` header before queuing data.
 - D1 stores an update-ID inbox ledger; the Queue buffers work; a Durable Object serializes processing per chat.
@@ -78,7 +78,7 @@ The webhook subscribes to every update type listed by the current Bot API, inclu
 
 - Direct `channel_post` and `edited_channel_post` updates are stored as context-only and never trigger a standalone bot post in the broadcast channel.
 - The automatic forward of a new channel post into its linked discussion group becomes the processing root. Layla replies to that forwarded root message, which makes Telegram display the response as a comment under the original publication.
-- The Worker source mirror is `cloudflare/worker.js`. It was synchronized with production Worker version #14 on 2026-12-03; secrets and bindings remain managed in Cloudflare and are never committed.
+- Production Worker `aifriend-runtime` is active at version #14 (2026-12-03). The user confirmed that its channel-comment routing fix works. The development source in `cloudflare/worker.js` is not deployed; secrets and bindings remain managed in Cloudflare and are never committed.
 - Edited messages and posts update the existing context record instead of creating a second copy.
 - Ordinary group messages are processed even without a direct mention. Linked channel discussion comments retain their channel-post thread; unlinked group messages get an independent group context.
 - Channel posts, assistant messages, and reactions use an outbound-message check to prevent the bot from replying to its own messages.
