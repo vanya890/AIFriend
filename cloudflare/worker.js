@@ -247,7 +247,8 @@ export function classifyTelegramUpdate(update) {
       channelId: String(origin.chat.id), channelPostId: Number(origin.message_id),
       threadKey: "channel:" + origin.chat.id + ":" + Number(origin.message_id),
       chatType, senderId: null, senderName: message.chat?.title || "Публикация канала",
-      text: messageContent(message), replyToMessageId: null, isTelegramMessage: true
+      text: messageContent(message), media: mediaFromMessage(message),
+      replyToMessageId: null, isTelegramMessage: true
     };
   }
 
@@ -1017,6 +1018,12 @@ async function processTelegramUpdate(update, env) {
     await setInboxStatus(env, updateId, "ignored");
     return;
   }
+  // Channel posts are mirrored into the linked discussion group. Never answer
+  // the channel update itself, otherwise sendMessage publishes a new channel post.
+  if (event.isChannelPost) {
+    await setInboxStatus(env, updateId, "context_only");
+    return;
+  }
   if (event.kind === "discussion_root") {
     const now = new Date().toISOString();
     await env.DB.batch([
@@ -1028,6 +1035,19 @@ async function processTelegramUpdate(update, env) {
       ).bind(event.chatId, event.threadKey, event.messageId, event.updateId, event.senderName, event.text || "", now),
       env.DB.prepare("UPDATE inbox SET status = 'context_only' WHERE update_id = ?").bind(event.updateId)
     ]);
+
+    // The automatic forward is the discussion-group representation of the
+    // channel post. Reply to that message so Telegram renders the answer as a
+    // comment under the original channel publication.
+    await processMessageEvent({
+      ...event,
+      role: "channel",
+      messageId: event.messageId,
+      replyToMessageId: event.messageId,
+      isChannelPost: true,
+      isTelegramMessage: true,
+      ownerKey: "channel:" + event.channelId
+    }, env);
     return;
   }
 
