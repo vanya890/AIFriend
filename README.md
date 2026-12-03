@@ -88,7 +88,7 @@ Private messages, linked discussion-group message bodies, sender metadata, file 
 
 ## Cloudflare runtime
 
-The active event-driven Telegram runtime runs on Cloudflare Workers, Queues, Durable Objects and EU-jurisdiction D1. See [`docs/cloudflare-runtime.md`](docs/cloudflare-runtime.md) for the deployed resources, required secrets and webhook activation procedure. Do not disable the Actions collector until the webhook and live message tests are verified.
+The active event-driven Telegram runtime runs on Cloudflare Workers, Queues, Durable Objects and EU-jurisdiction D1. See [`docs/cloudflare-runtime.md`](docs/cloudflare-runtime.md) for the deployed resources, required secrets and webhook activation procedure. The production Worker is active at version #14; the channel-comment routing fix was confirmed by the user on 2026-12-03. The development source in `cloudflare/worker.js` is not deployed and must be reconciled with production before rollout.
 
 ## Voice, speech and Layla
 
