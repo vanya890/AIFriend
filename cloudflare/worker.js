@@ -526,7 +526,7 @@ export function selectVideoFrameTimes(duration) {
   const seconds = Number(duration);
   if (!Number.isFinite(seconds) || seconds <= 0) return [0, 2, 5];
   const last = Math.max(0, seconds - 0.25);
-  const candidates = [0, seconds * 0.33, seconds * 0.66]
+  const candidates = [0, seconds * 0.5, last]
     .map(value => Math.min(last, Math.max(0, Math.floor(value * 10) / 10)));
   return [...new Set(candidates)].slice(0, MAX_VIDEO_FRAMES);
 }
@@ -644,7 +644,24 @@ export async function analyzeTelegramVideo(event, env) {
       note: "Видео получено, но обработчик извлечения кадров не подключён." };
   }
 
-  const bytes = await downloadTelegramFile(event.media.fileId, env, MAX_VIDEO_BYTES);
+  let bytes;
+  try {
+    bytes = await downloadTelegramFile(event.media.fileId, env, MAX_VIDEO_BYTES);
+  } catch (error) {
+    const parts = [];
+    if (event.media.thumbnailFileId) {
+      try { parts.push(await imagePartFromFile(event.media.thumbnailFileId, "image/jpeg", env)); }
+      catch (thumbnailError) {
+        console.warn(JSON.stringify({ event: "video_thumbnail_download_failed", error_type: thumbnailError?.name || "Error" }));
+      }
+    }
+    return {
+      parts, transcript: "", frameCount: 0, audioAvailable: false,
+      note: parts.length
+        ? "Видео не удалось скачать для полного анализа; использована только миниатюра Telegram."
+        : "Видео не удалось скачать для анализа в пределах лимита Telegram Bot API."
+    };
+  }
   const times = selectVideoFrameTimes(event.media.duration);
   const parts = [];
   for (const time of times) {

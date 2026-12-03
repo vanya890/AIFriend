@@ -131,8 +131,8 @@ test("replies directly to a user comment while preserving auxiliary-event target
 });
 
 test("channel posts are not filtered merely because their caption looks like a test", () => {
-  assert.deepEqual(selectVideoFrameTimes(9), [0, 2.9, 5.9]);
-  assert.deepEqual(selectVideoFrameTimes(1), [0, 0.3, 0.6]);
+  assert.deepEqual(selectVideoFrameTimes(9), [0, 4.5, 8.7]);
+  assert.deepEqual(selectVideoFrameTimes(1), [0, 0.5, 0.7]);
   assert.deepEqual(selectVideoFrameTimes(null), [0, 2, 5]);
 });
 
@@ -250,9 +250,44 @@ test("extracts three representative video frames and transcribes its audio throu
     assert.equal(result.parts.length, 3);
     assert.equal(result.frameCount, 3);
     assert.equal(result.transcript, "Привет из ролика");
-    assert.deepEqual(mediaCalls.slice(0, 3).map(item => item.time), ["0s", "3.3s", "6.6s"]);
+    assert.deepEqual(mediaCalls.slice(0, 3).map(item => item.time), ["0s", "5s", "9.7s"]);
     assert.equal(mediaCalls[3].mode, "audio");
     assert.equal(mediaCalls[3].duration, "10s");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("falls back to the Telegram video thumbnail when the video exceeds the Bot API download limit", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (url.includes("/getFile")) {
+      const payload = JSON.parse(init.body);
+      const isVideo = payload.file_id === "large-video";
+      return new Response(JSON.stringify({
+        ok: true,
+        result: {
+          file_path: isVideo ? "videos/large.mp4" : "photos/thumb.jpg",
+          file_size: isVideo ? 21 * 1024 * 1024 : 3
+        }
+      }), { headers: { "content-type": "application/json" } });
+    }
+    if (url.includes("/file/bot")) return new Response(new Uint8Array([0xff, 0xd8, 0xff]));
+    throw new Error("Unexpected fetch in thumbnail fallback test: " + url);
+  };
+
+  try {
+    const result = await analyzeTelegramVideo({
+      media: { fileId: "large-video", duration: 90, thumbnailFileId: "small-thumb" }
+    }, {
+      TELEGRAM_BOT_TOKEN: "test-token",
+      MEDIA: { input() { throw new Error("MEDIA must not process an oversized video"); } }
+    });
+    assert.equal(result.parts.length, 1);
+    assert.equal(result.frameCount, 0);
+    assert.match(result.note, /миниатюра Telegram/u);
+    assert.equal(result.transcript, "");
   } finally {
     globalThis.fetch = originalFetch;
   }
