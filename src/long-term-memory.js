@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { redactIncomingSecrets } from "./message-content.js";
 
 const MAX_FACTS = 60;
 const MAX_PROMPT_FACTS = 8;
@@ -19,19 +20,16 @@ function safeChatId(value) {
 export function longTermMemoryKey(event) {
   const chatId = safeChatId(event?.chat_id);
   if (!chatId) return null;
-  if (event.type === "private_message") return `private-${chatId}`;
-  if (event.type === "discussion_message") {
-    const senderId = safeChatId(event?.sender?.user_id);
-    if (!senderId || Number(senderId) <= 0) return null;
-    return `discussion-${chatId}-user-${senderId}`;
-  }
-  return null;
+  const senderId = safeChatId(event?.sender?.user_id) ||
+    (event.type === "private_message" ? chatId : null);
+  if (!senderId || Number(senderId) <= 0) return null;
+  return `user-${senderId}`;
 }
 
 export function emptyLongTermMemory(event = {}) {
   return {
     schema_version: 1,
-    scope: event.type === "discussion_message" ? "discussion_user" : "private_chat",
+    scope: "telegram_user",
     summary: "",
     facts: [],
     last_consolidated_update_id: null,
@@ -49,12 +47,48 @@ export async function loadLongTermMemory(event, options = {}) {
     return {
       ...emptyLongTermMemory(event),
       ...parsed,
-      facts: Array.isArray(parsed.facts) ? parsed.facts.slice(-MAX_FACTS) : []
+      summary: typeof parsed.summary === "string" && !SENSITIVE_MEMORY.test(parsed.summary) && redactIncomingSecrets(parsed.summary) === parsed.summary ? parsed.summary.slice(0, MAX_SUMMARY_CHARS) : "",
+      facts: Array.isArray(parsed.facts) ? parsed.facts.filter(fact => safeKey(fact?.key) && safeFact(fact?.value)).slice(-MAX_FACTS) : []
     };
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
-    return emptyLongTermMemory(event);
   }
+
+  const ownerId = key.slice("user-".length);
+  let names = [];
+  try { names = await fs.readdir(directory); }
+  catch (error) { if (error.code !== "ENOENT") throw error; }
+  const legacyNames = names.filter(name =>
+    name === "private-" + ownerId + ".json" ||
+    (name.startsWith("discussion-") && name.endsWith("-user-" + ownerId + ".json"))
+  );
+  if (!legacyNames.length) return emptyLongTermMemory(event);
+
+  const summaries = [];
+  const facts = new Map();
+  let lastUpdate = 0;
+  for (const name of legacyNames) {
+    try {
+      const parsed = JSON.parse(await fs.readFile(path.join(directory, name), "utf8"));
+      if (typeof parsed.summary === "string" && parsed.summary && !SENSITIVE_MEMORY.test(parsed.summary) && redactIncomingSecrets(parsed.summary) === parsed.summary && !summaries.includes(parsed.summary)) {
+        summaries.push(parsed.summary);
+      }
+      for (const fact of Array.isArray(parsed.facts) ? parsed.facts : []) {
+        if (safeKey(fact?.key) && safeFact(fact?.value)) facts.set(fact.key, { ...fact, value: safeFact(fact.value) });
+      }
+      lastUpdate = Math.max(lastUpdate, Number(parsed.last_consolidated_update_id || 0));
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+  }
+  const memory = {
+    ...emptyLongTermMemory(event),
+    summary: redactIncomingSecrets(summaries.join("\n")).slice(0, MAX_SUMMARY_CHARS),
+    facts: [...facts.values()].slice(-MAX_FACTS),
+    last_consolidated_update_id: lastUpdate
+  };
+  if (legacyNames.length) await saveLongTermMemory(event, memory, { directory });
+  return memory;
 }
 
 export async function saveLongTermMemory(event, memory, options = {}) {
@@ -64,7 +98,7 @@ export async function saveLongTermMemory(event, memory, options = {}) {
   await fs.mkdir(directory, { recursive: true });
   const filename = path.join(directory, key + ".json");
   const temporary = filename + "." + process.pid + ".tmp";
-  await fs.writeFile(temporary, JSON.stringify(memory, null, 2) + "\n", {
+  await fs.writeFile(temporary, JSON.stringify({ ...memory, summary: redactIncomingSecrets(String(memory.summary || "")).slice(0, MAX_SUMMARY_CHARS), facts: (Array.isArray(memory.facts) ? memory.facts.filter(fact => safeKey(fact?.key) && safeFact(fact?.value)).slice(-MAX_FACTS) : []) }, null, 2) + "\n", {
     encoding: "utf8",
     flag: "wx"
   });
@@ -96,11 +130,11 @@ export function selectRelevantMemoryFacts(facts, query, limit = MAX_PROMPT_FACTS
 export function formatLongTermMemory(memory, query = "") {
   if (!memory || (!memory.summary && !memory.facts?.length)) return "";
   const parts = ["\n\nДОЛГОВРЕМЕННАЯ ПАМЯТЬ О СОБЕСЕДНИКЕ (используй как контекст, перепроверяй изменяемые сведения):"];
-  if (memory.summary) parts.push("Краткое резюме: " + memory.summary.slice(0, MAX_SUMMARY_CHARS));
+  if (memory.summary) parts.push("Краткое резюме: " + redactIncomingSecrets(memory.summary).slice(0, MAX_SUMMARY_CHARS));
   const selectedFacts = selectRelevantMemoryFacts(memory.facts, query);
   if (selectedFacts.length) {
     parts.push("Наиболее относящиеся к текущей теме факты:\n" + selectedFacts
-      .map(fact => `- ${String(fact.key || "факт")}: ${String(fact.value || "").slice(0, MAX_FACT_VALUE_CHARS)}`)
+      .map(fact => `- ${String(fact.key || "факт")}: ${redactIncomingSecrets(String(fact.value || "")).slice(0, MAX_FACT_VALUE_CHARS)}`)
       .join("\n"));
   }
   parts.push("Не объявляй предположения фактами. Если сведения противоречат текущим словам собеседника, доверяй текущим словам.");
@@ -148,7 +182,7 @@ export function buildMemoryConsolidationMessages(event, context, memory) {
     .slice(-40)
     .map(entry => ({
       role: entry.role === "assistant" ? "assistant" : "user",
-      content: String(entry.text || entry.audio_transcript || "")
+      content: redactIncomingSecrets(String(entry.text || entry.audio_transcript || ""))
         .slice(0, 1200)
     }))
     .filter(entry => entry.content);
@@ -174,7 +208,7 @@ export function buildMemoryConsolidationMessages(event, context, memory) {
           facts: Array.isArray(memory?.facts) ? memory.facts : []
         },
         current_event: {
-          text: event?.text || event?.audio_transcript || "",
+          text: redactIncomingSecrets(event?.text || event?.audio_transcript || ""),
           update_id: event?.update_id || null
         },
         recent_owner_conversation: messages
@@ -184,10 +218,10 @@ export function buildMemoryConsolidationMessages(event, context, memory) {
 }
 
 function safeFact(value) {
-  return typeof value === "string" && value.trim() &&
-    value.length <= MAX_FACT_VALUE_CHARS && !SENSITIVE_MEMORY.test(value)
-    ? value.trim()
-    : null;
+  if (typeof value !== "string" || !value.trim() || value.length > MAX_FACT_VALUE_CHARS ||
+      SENSITIVE_MEMORY.test(value)) return null;
+  const redacted = redactIncomingSecrets(value.trim());
+  return redacted === value.trim() ? redacted : null;
 }
 
 function safeKey(value) {
@@ -212,7 +246,7 @@ export function mergeLongTermMemory(memory, update, event) {
     next.updated_at = new Date().toISOString();
     return next;
   }
-  if (typeof source.summary === "string" && !SENSITIVE_MEMORY.test(source.summary)) {
+  if (typeof source.summary === "string" && !SENSITIVE_MEMORY.test(source.summary) && redactIncomingSecrets(source.summary) === source.summary) {
     next.summary = source.summary.trim().slice(0, MAX_SUMMARY_CHARS);
   }
   const facts = new Map((Array.isArray(next.facts) ? next.facts : [])

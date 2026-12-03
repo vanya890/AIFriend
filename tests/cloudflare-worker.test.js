@@ -2,6 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   constantTimeEqual,
+  LAYLA_SYSTEM_PROMPT,
+  isDirectChannelPostUpdate,
+  buildDiscussionRootReplyEvent,
+  isNonSubstantiveChannelPost,
   classifyTelegramUpdate,
   resolveDiscussionThreadKey,
   memoryOwnerKey,
@@ -15,9 +19,54 @@ import {
   selectGroqAudioTask,
   isAudioTranslationRequested,
   selectRelevantMemoryFacts,
+  rankRelevantHistory,
+  historicalContextPrompt,
+  loadRelevantHistory,
+  sanitizeSharedMemoryUpdate,
+  buildConversationSummaryMessages,
+  redactStrictSecrets,
+  redactIncomingSecrets,
+  sanitizeTelegramUpdateForStorage,
   duplicateOutboxStatus,
   audioFilename
 } from "../cloudflare/worker.js";
+
+test("Layla prompt preserves natural brevity, female self-reference and non-template replies", () => {
+  assert.match(LAYLA_SYSTEM_PROMPT, /женские грамматические формы/iu);
+  assert.match(LAYLA_SYSTEM_PROMPT, /не заканчивай каждый ответ вопросом/iu);
+  assert.match(LAYLA_SYSTEM_PROMPT, /короткие сообщения обычно заслуживают короткого ответа/iu);
+  assert.match(LAYLA_SYSTEM_PROMPT, /конкретное содержание/iu);
+});
+
+test("suppresses empty channel test posts before spending a Groq request", () => {
+  for (const text of ["Тест", "проверка", "TEST!", "Бот-тест…"]) {
+    assert.equal(isNonSubstantiveChannelPost(text), true);
+  }
+  for (const text of ["Интересный факт о росте", "Тестирование новой модели: результаты", "проверка связи с сервером"]) {
+    assert.equal(isNonSubstantiveChannelPost(text), false);
+  }
+});
+
+test("suppresses direct channel updates and replies through the linked discussion root", () => {
+  assert.equal(isDirectChannelPostUpdate({ update_id: 1, channel_post: { message_id: 2 } }), true);
+  assert.equal(isDirectChannelPostUpdate({ update_id: 2, edited_channel_post: { message_id: 2 } }), true);
+  assert.equal(isDirectChannelPostUpdate({ update_id: 3, message: { message_id: 2 } }), false);
+
+  const root = {
+    kind: "discussion_root",
+    chatId: "-1003167126457",
+    messageId: 1374,
+    channelId: "-1002025597419",
+    channelPostId: 2754,
+    threadKey: "channel:-1002025597419:2754"
+  };
+  const reply = buildDiscussionRootReplyEvent(root);
+  assert.equal(reply.chatId, root.chatId);
+  assert.equal(reply.threadKey, root.threadKey);
+  assert.equal(reply.replyToMessageId, root.messageId);
+  assert.equal(reply.ownerKey, "channel:" + root.channelId);
+  assert.equal(reply.isChannelPost, true);
+});
 
 test("webhook secret comparison rejects missing, mismatched and partial secrets", () => {
   assert.equal(constantTimeEqual("secret-token", "secret-token"), true);
@@ -25,6 +74,24 @@ test("webhook secret comparison rejects missing, mismatched and partial secrets"
   assert.equal(constantTimeEqual("secret-token", "secret"), false);
   assert.equal(constantTimeEqual("", ""), false);
   assert.equal(constantTimeEqual("secret-token", null), false);
+});
+
+test("classifies automatic discussion forwards as channel roots and preserves media", () => {
+  const event = classifyTelegramUpdate({
+    update_id: 500,
+    message: {
+      message_id: 88,
+      chat: { id: -1003167126457, type: "supergroup", title: "Обсуждение" },
+      is_automatic_forward: true,
+      forward_origin: { type: "channel", chat: { id: -1002025597419 }, message_id: 2754 },
+      text: "Публикация канала",
+      photo: [{ file_id: "channel-photo", file_size: 1200, width: 640, height: 480 }]
+    }
+  });
+  assert.equal(event.kind, "discussion_root");
+  assert.equal(event.threadKey, "channel:-1002025597419:2754");
+  assert.equal(event.media.kind, "image");
+  assert.equal(event.media.fileId, "channel-photo");
 });
 
 test("classifies private text messages and audio messages without inventing text", () => {
@@ -129,6 +196,8 @@ test("bounds rolling context and applies separate Groq text and vision routes", 
   const messages = Array.from({ length: 60 }, (_, i) => ({ role: "user", content: String(i) }));
   assert.equal(trimConversationContext(messages, 12).length, 12);
   assert.equal(trimConversationContext(messages, 12)[0].content, "48");
+  assert.equal(trimConversationContext(messages).length, 25);
+  assert.equal(trimConversationContext(messages)[0].content, "35");
   assert.equal(selectGroqModel({ hasImage: false }), "openai/gpt-oss-120b");
   assert.equal(selectGroqModel({ hasImage: true }), "qwen/qwen3.8-27b");
   assert.equal(selectGroqModel({ hasImage: false, env: { GROQ_MODEL: "openai/gpt-oss-120b" } }), "openai/gpt-oss-120b");
@@ -211,6 +280,105 @@ test("selects a small, topic-relevant slice of long-term memory", () => {
   ];
   assert.deepEqual(selectRelevantMemoryFacts(facts, "Обсудим робототехнику", 2), [facts[2]]);
   assert.equal(selectRelevantMemoryFacts(facts, "", 2).length, 2);
+});
+
+test("redacts strict secrets before a Telegram update is stored or sent to a model", () => {
+  const raw = "Deploy token: ghp_123456789012345678901234567890AB and password: hunter2";
+  const redacted = redactStrictSecrets(raw);
+  assert.match(redactIncomingSecrets("Это секрет, никому не говори: мой пароль изменился."), /СТРОГИЙ СЕКРЕТ И НЕ СОХРАНЕНО/u);
+  assert.doesNotMatch(redacted, /ghp_|hunter2/u);
+  assert.match(redacted, /СТРОГИЙ СЕКРЕТ УДАЛЁН ДО СОХРАНЕНИЯ/u);
+
+  const update = {
+    update_id: 700,
+    message: {
+      text: raw,
+      caption: "Authorization: Bearer abcdefghijklmnopqrstuvwxyz0123456789",
+      reply_to_message: { text: "Groq key: gsk_123456789012345678901234567890AB" },
+      entities: [{ url: "https://example.test/?api_key=abcdef0123456789" }],
+      chat: { id: 123, type: "private" }
+    }
+  };
+  const safe = sanitizeTelegramUpdateForStorage(update);
+  assert.doesNotMatch(JSON.stringify(safe), /ghp_|hunter2|abcdefghijklmnopqrstuvwxyz0123456789|gsk_|api_key=/u);
+  assert.equal(update.message.text, raw);
+
+  const declaredSecret = sanitizeTelegramUpdateForStorage({
+    update_id: 701,
+    message: {
+      text: "Это секрет, никому не говори: важная информация",
+      voice: { file_id: "voice-file" },
+      entities: [{ url: "https://example.test/secret" }],
+      reply_to_message: { text: "private details" }
+    }
+  });
+  assert.doesNotMatch(JSON.stringify(declaredSecret), /важная информация|voice-file|example\.test|private details/u);
+  assert.match(declaredSecret.message.text, /СТРОГИЙ СЕКРЕТ И НЕ СОХРАНЕНО/u);
+
+  const urlSecret = sanitizeTelegramUpdateForStorage({
+    message: { text: "Обычное сообщение", entities: [{ url: "https://example.test/?api_key=abcdef0123456789" }] }
+  });
+  assert.doesNotMatch(JSON.stringify(urlSecret), /api_key=abcdef/u);
+});
+
+test("RAG retrieval ranks only relevant history and scopes D1 search to the same user and thread", async () => {
+  const entries = [
+    { id: 8, user_text: "Я делаю робота на ROS2 и настраиваю Nav2", assistant_text: "Мы обсуждали навигацию робота.", created_at: "2026-11-20T10:00:00Z" },
+    { id: 7, user_text: "Мне нравится Skyrim", assistant_text: "Это хорошая RPG.", created_at: "2026-11-19T10:00:00Z" }
+  ];
+  const ranked = rankRelevantHistory(entries, "Что мы обсуждали про робота ROS2?", 3);
+  assert.deepEqual(ranked, [entries[0]]);
+
+  const prompt = historicalContextPrompt([entries[0]]);
+  assert.match(prompt, /только сообщения этого же собеседника в этой же ветке/iu);
+  assert.match(prompt, /настраиваю Nav2/iu);
+  assert.match(prompt, /Лейла: Мы обсуждали навигацию робота/iu);
+  assert.match(historicalContextPrompt([]), /^$/u);
+
+  let query = "";
+  let bindings = null;
+  const db = {
+    prepare(sql) {
+      query = sql;
+      return {
+        bind(...args) {
+          bindings = args;
+          return { all: async () => ({ results: entries }) };
+        }
+      };
+    }
+  };
+  const event = { chatId: "-1001", threadKey: "channel:-1001:55", senderId: "42" };
+  const loaded = await loadRelevantHistory(db, event, "робота ROS2", 100);
+  assert.deepEqual(bindings, ["-1001", "channel:-1001:55", "42", 100, 20]);
+  assert.match(query, /u\.sender_id = \?/u);
+  assert.match(query, /u\.thread_key = \?/u);
+  assert.deepEqual(loaded, [entries[0]]);
+
+  const anonymous = await loadRelevantHistory(db, { ...event, senderId: null }, "робота ROS2", 100);
+  assert.deepEqual(anonymous, []);
+});
+
+test("global shared memory rejects individual user data and conversation summaries retain history structure", () => {
+  const memory = sanitizeSharedMemoryUpdate({
+    summary: "Пользователь предпочитает определённый стиль ответов.",
+    facts: [
+      { key: "general-robotics", value: "Современные роботы используют датчики и планирование." },
+      { key: "shared-user-style", value: "Иван любит короткие ответы." },
+      { key: "general-secret", value: "API token abcdef" }
+    ]
+  });
+  assert.equal(memory.summary, "");
+  assert.deepEqual(memory.facts, [
+    { key: "general-robotics", value: "Современные роботы используют датчики и планирование." }
+  ]);
+  const messages = buildConversationSummaryMessages("Ранее обсуждали базу данных.", [
+    { role: "user", speaker: "Иван", text: "Нужно добавить очереди." },
+    { role: "assistant", speaker: "Layla", text: "Добавим обработчик." }
+  ]);
+  assert.equal(messages.length, 2);
+  assert.match(messages[1].content, /Ранее обсуждали базу данных/u);
+  assert.match(messages[1].content, /Добавим обработчик/u);
 });
 
 test("maps Telegram audio MIME types to recognizable transcription filenames", () => {

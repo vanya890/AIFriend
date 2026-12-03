@@ -15,17 +15,48 @@ import {
 } from "../src/long-term-memory.js";
 
 test("isolates direct-message memory and group memory by Telegram user ID", () => {
-  assert.equal(longTermMemoryKey({ chat_id: 100, type: "private_message" }), "private-100");
+  assert.equal(longTermMemoryKey({ chat_id: 100, type: "private_message" }), "user-100");
+  assert.equal(longTermMemoryKey({ chat_id: 100, type: "private_message", sender: { user_id: 42 } }), "user-42");
+  assert.equal(longTermMemoryKey({ chat_id: 200, type: "private_message", sender: { user_id: 42 } }), "user-42");
   assert.equal(longTermMemoryKey({
     chat_id: -100200,
     type: "discussion_message",
     sender: { user_id: 42 }
-  }), "discussion--100200-user-42");
+  }), "user-42");
   assert.equal(longTermMemoryKey({
     chat_id: -100200,
     type: "discussion_message",
     sender: { sender_chat: { id: -100200 } }
   }), null);
+});
+
+test("merges legacy per-chat memory into one Telegram-user profile", async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "aifriend-memory-"));
+  try {
+    await fs.writeFile(path.join(directory, "private-42.json"), JSON.stringify({
+      summary: "Предпочитает русский язык.",
+      facts: [{ key: "language", value: "Русский" }],
+      last_consolidated_update_id: 10
+    }));
+    await fs.writeFile(path.join(directory, "discussion--100200-user-42.json"), JSON.stringify({
+      summary: "Работает над робототехническим проектом.",
+      facts: [{ key: "robotics", value: "Разрабатывает робота" }],
+      last_consolidated_update_id: 20
+    }));
+    const event = {
+      chat_id: -100200,
+      type: "discussion_message",
+      sender: { user_id: 42 }
+    };
+    const merged = await loadLongTermMemory(event, { directory });
+    assert.match(merged.summary, /русский язык/u);
+    assert.match(merged.summary, /робототехническим проектом/u);
+    assert.deepEqual(merged.facts.map(item => item.key).sort(), ["language", "robotics"]);
+    const stored = JSON.parse(await fs.readFile(path.join(directory, "user-42.json"), "utf8"));
+    assert.deepEqual(stored.facts.map(item => item.key).sort(), ["language", "robotics"]);
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true });
+  }
 });
 
 test("persists durable memory in a private per-user file", async () => {

@@ -5,10 +5,10 @@ import os from "node:os";
 import path from "node:path";
 import { appendChatContext, getImageReference, pruneProcessedPending, readChatContext, recordBotReply } from "../src/context.js";
 
-test("keeps only the latest 50 messages in each chat window", async () => {
+test("retains a 500-message buffer for rolling Summary consolidation", async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "aifriend-context-"));
   try {
-    for (let i = 1; i <= 51; i++) {
+    for (let i = 1; i <= 501; i++) {
       await appendChatContext(123, {
         message_id: i,
         text: `message ${i}`,
@@ -16,9 +16,9 @@ test("keeps only the latest 50 messages in each chat window", async () => {
       }, { directory });
     }
     const chat = JSON.parse(await fs.readFile(path.join(directory, "123.json"), "utf8"));
-    assert.equal(chat.messages.length, 50);
+    assert.equal(chat.messages.length, 500);
     assert.equal(chat.messages[0].message_id, 2);
-    assert.equal(chat.messages.at(-1).message_id, 51);
+    assert.equal(chat.messages.at(-1).message_id, 501);
   } finally {
     await fs.rm(directory, { recursive: true, force: true });
   }
@@ -103,18 +103,19 @@ test("extracts reusable Telegram file IDs without constructing download URLs", (
   assert.equal(getImageReference({ document: { file_id: "pdf", mime_type: "application/pdf" } }), null);
 });
 
-test("reads a requested number of most recent messages, capped at 50", async () => {
+test("reads a requested number of most recent messages, capped at 500", async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "aifriend-context-"));
   try {
-    for (let i = 1; i <= 50; i++) {
+    for (let i = 1; i <= 550; i++) {
       await appendChatContext(321, { message_id: i, text: String(i) }, { directory });
     }
     const recent = await readChatContext(321, { directory, limit: 7 });
     assert.equal(recent.messages.length, 7);
-    assert.equal(recent.messages[0].message_id, 44);
-    assert.equal(recent.messages.at(-1).message_id, 50);
-    const capped = await readChatContext(321, { directory, limit: 500 });
-    assert.equal(capped.messages.length, 50);
+    assert.equal(recent.messages[0].message_id, 544);
+    assert.equal(recent.messages.at(-1).message_id, 550);
+    const capped = await readChatContext(321, { directory, limit: 1000 });
+    assert.equal(capped.messages.length, 500);
+    assert.equal(capped.messages[0].message_id, 51);
   } finally {
     await fs.rm(directory, { recursive: true, force: true });
   }

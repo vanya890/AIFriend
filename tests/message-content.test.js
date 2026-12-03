@@ -1,6 +1,38 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { extractMessageContent, summarizeUpdateContent, isIncomingMessage } from "../src/message-content.js";
+import { extractMessageContent, summarizeUpdateContent, isIncomingMessage, redactStrictSecrets, redactIncomingSecrets, sanitizeTelegramUpdate } from "../src/message-content.js";
+
+test("redacts strict secrets and sanitizes archived Telegram updates without mutating input", () => {
+  const token = "ghp_123456789012345678901234567890AB";
+  const text = "Deployment token: " + token + "; password: hunter2";
+  const redacted = redactStrictSecrets(text);
+  assert.match(redactIncomingSecrets("Это секрет, никому не говори: я доверил пароль другу."), /СТРОГИЙ СЕКРЕТ И НЕ СОХРАНЕНО/u);
+  assert.doesNotMatch(redacted, /ghp_|hunter2/u);
+
+  const update = {
+    update_id: 99,
+    message: {
+      text,
+      reply_to_message: { text: "Groq key: gsk_123456789012345678901234567890AB" },
+      entities: [{ url: "https://example.test/?api_key=abcdef0123456789" }]
+    },
+    channel_post: { caption: "Authorization: Bearer abcdefghijklmnopqrstuvwxyz0123456789" }
+  };
+  const safe = sanitizeTelegramUpdate(update);
+  assert.doesNotMatch(JSON.stringify(safe), /ghp_|hunter2|abcdefghijklmnopqrstuvwxyz0123456789|gsk_|api_key=/u);
+  assert.equal(update.message.text, text);
+
+  const declaredSecret = sanitizeTelegramUpdate({
+    update_id: 100,
+    message: {
+      caption: "Между нами: это закрытая информация",
+      audio: { file_id: "private-audio" },
+      caption_entities: [{ url: "https://example.test/secret" }]
+    }
+  });
+  assert.doesNotMatch(JSON.stringify(declaredSecret), /закрытая информация|private-audio|example\.test/u);
+  assert.match(declaredSecret.message.caption, /СТРОГИЙ СЕКРЕТ И НЕ СОХРАНЕНО/u);
+});
 
 test("preserves a Telegram text message exactly", () => {
   assert.deepEqual(extractMessageContent({ text: "тест коммент", entities: [{ type: "bold", offset: 0, length: 4 }] }), {

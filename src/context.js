@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 
-export const DEFAULT_CONTEXT_WINDOW = 50;
+export const DEFAULT_CONTEXT_WINDOW = 500;
 const MAX_PENDING = 10000;
 
 function safeChatId(chatId) {

@@ -6,7 +6,7 @@ Telegram AI assistant with Layla as its automatic persona. The intended producti
 
 1. Telegram delivers updates to the Cloudflare Worker through a webhook. The Worker validates Telegram's secret header and writes an idempotent inbox record to D1.
 2. Cloudflare Queue buffers updates. A Durable Object serializes processing per Telegram chat, preventing concurrent replies inside the same conversation.
-3. D1 stores short-term chat context, inbox/outbox state, and long-term memory. Group conversations remain thread-aware, and long-term facts are separated by Telegram user.
+3. D1 stores the full chat history, inbox/outbox state, per-thread summaries and per-user profiles keyed by Telegram user ID. One Layla identity spans all chats, but private profile data is isolated by user and injected only in that user's private chat.
 4. Groq handles normal text, vision, audio transcription, audio translation, short supported-language speech output, and on-demand tool use. The exact model route is described below.
 5. GitHub Actions is not the always-on Telegram server. It runs tests, deploys reviewed Worker changes, and performs explicitly requested one-shot administrative or manual-reply operations.
 6. ChatGPT remains available in this session for advanced analysis and manual replies. It is not called through an OpenAI API key and is not an automatic fallback for Groq failures.
@@ -15,7 +15,7 @@ Telegram webhook delivery and getUpdates polling are mutually exclusive. Once th
 
 ## Model and capability routing
 
-- Routine text and memory consolidation: openai/gpt-oss-20b. Set GROQ_MODEL=openai/gpt-oss-120b when a larger model is worth the extra cost and latency.
+- Routine text: openai/gpt-oss-120b, with automatic fallback to openai/gpt-oss-20b. Memory consolidation uses the fallback model to control cost.
 - Images: qwen/qwen3.8-27b through GROQ_VISION_MODEL. It is currently a preview model, so keep its use limited to actual image inputs.
 - Normal speech recognition: whisper-large-v3-turbo through GROQ_STT_MODEL.
 - Audio-to-English translation: whisper-large-v3 through the Groq audio/translations endpoint, only when the audio caption contains /translate or asks to translate into English.
@@ -24,11 +24,11 @@ Telegram webhook delivery and getUpdates polling are mutually exclusive. Once th
 
 ## Cloudflare activation status
 
-The Cloudflare account already contains the aifriend-runtime Worker, the aifriend-events and dead-letter Queues, the EU-jurisdiction aifriend-state D1 database, and the ChatActor Durable Object namespace. The latest local source is in the dev branch under cloudflare/worker.js.
+The production Cloudflare Worker `aifriend-runtime` is active. Version #14 contains the channel-comment routing fix, and the user confirmed on 2026-12-03 that replies now appear under channel publications.
 
-The current account audit found no Worker Secrets configured, and the live Worker source is older than the local dev source. Therefore the production runtime is **provisioned but not active**. Do not claim that Telegram webhook replies work until the current Worker source is deployed, the required secrets are present, the webhook is registered, and live text + voice tests pass.
+The GitHub `dev` branch contains a separate development Worker source that is not identical to production version #14. The development source contains memory/RAG, privacy and persona improvements that are **not deployed**. Production remains on Worker v14 until the dev implementation is reconciled, tested and explicitly released.
 
-See docs/cloudflare-runtime.md for the exact activation steps and required bindings.
+See docs/cloudflare-runtime.md for deployed resources and bindings. See docs/layla-quality-evaluation.md for the response-quality baseline, rubric and RAG evaluation gates.
 
 ## GitHub Actions
 
@@ -48,7 +48,8 @@ See docs/cloudflare-runtime.md for the exact activation steps and required bindi
 ## Channel post and discussion correlation
 
 - One logical channel post is identified by `channel_id:post_id`.
-- Telegram automatically forwards each channel post into the linked discussion group. AIFriend stores that forwarded message as a context-only discussion root, not as a second prompt.
+- Telegram automatically forwards each channel post into the linked discussion group. The automatic Worker path uses that forwarded root as the reply target; Telegram displays Layla's reply as a comment under the publication. Direct channel_post updates never receive a standalone channel message.
+- The manual ChatGPT path stores the forwarded message as context-only and replies to a distinct user comment, not to the root itself.
 - Comments and nested replies inherit the root's canonical channel-post identity through the discussion group's message-ID map.
 - The public repository stores only IDs and the channel's own post content. Discussion comment text, authors and reply context stay in the private runtime repository.
 - Edited channel posts update the existing canonical post record. They are not treated as a second post.
@@ -77,7 +78,7 @@ The shared-memory token is used only by checkout/push operations against the pri
 - Private runtime repository: vanya890/AgentSharedMemory.
 - Runtime branch: aifriend-runtime.
 - Per-chat context: temporary/aifriend/chats/<chat_id>.json.
-- Each chat stores the latest 50 messages plus a separate bounded pending queue.
+- Each chat retains a 500-message working buffer for rolling Summary generation; the model receives the latest 25 verbatim messages plus a Summary of older history. Pending updates remain separately bounded.
 - ChatGPT image descriptions are stored separately under temporary/aifriend/media-memory/<chat_id>.json. This avoids write conflicts between the Telegram worker and ChatGPT.
 - ChatGPT-owned outgoing commands: temporary/aifriend/commands/<command_id>.json.
 - Confirmed sends: temporary/aifriend/commands/sent/<command_id>.json.
@@ -106,7 +107,7 @@ Private messages, linked discussion-group message bodies, sender metadata, file 
 
 ## Cloudflare runtime
 
-The event-driven Telegram runtime is being migrated to Cloudflare Workers, Queues, Durable Objects and EU-jurisdiction D1. See [`docs/cloudflare-runtime.md`](docs/cloudflare-runtime.md) for the deployed resources, required secrets and webhook activation procedure. Do not disable the Actions collector until the webhook and live message tests are verified.
+The event-driven Telegram runtime runs on Cloudflare Workers, Queues, Durable Objects and EU-jurisdiction D1. See [`docs/cloudflare-runtime.md`](docs/cloudflare-runtime.md) for deployed resources, bindings, current release status and the production/development source split. The production Worker is active at version #14; channel-comment routing was confirmed by the user on 2026-12-03. Local uncommitted memory/RAG changes are not deployed and must pass tests before rollout.
 
 ## Voice, speech and Layla
 
@@ -117,8 +118,9 @@ AIFriend's automatic assistant persona is **Layla**: confident, cheeky, cynical,
 - Text-only messages use `openai/gpt-oss-20b` by default; set `GROQ_MODEL=openai/gpt-oss-120b` when you prefer the larger model. Events with available images use `qwen/qwen3.8-27b`. Audio is transcribed first with `whisper-large-v3-turbo`, then routed to the text model unless it also contains images.
 - Groq Orpheus TTS currently supports English and Saudi Arabic only, and accepts at most 200 characters per request. A voice reply is attempted for incoming voice messages only when the detected language is supported and the answer fits. Russian voice input is transcribed, but its response remains text because Groq Orpheus does not support Russian.
 - Orpheus returns WAV. The worker converts it to MP3 using FFmpeg; Telegram accepts MP3 for voice messages. If synthesis fails or hits a quota, the normal text reply is still sent.
-- Long-term memory is private and stored per direct chat or per Telegram user in a group: `AgentSharedMemory/temporary/aifriend/memory/<memory-key>.json`. It stores a compact summary and stable facts, not raw conversation logs.
-- Memory is consolidated after 20 new user messages, or immediately when someone explicitly asks Layla to remember something. Sensitive data and secrets are excluded. Group memories are isolated by Telegram user ID.
+- Long-term user memory is keyed globally by Telegram `user_id`, so Layla recognizes the same person across private chats and groups. Her shared memory also learns non-secret facts from other chats; those facts are internal context and must never be revealed or confirmed to other users. Thread summaries remain scoped to a single chat/thread.
+- Strict secrets (passwords, tokens, API keys, cookies, OTPs, private keys, recovery phrases and payment data) are redacted before text updates are queued or archived, and are excluded from memory and summaries. Voice audio still passes through STT before its transcript can be redacted.
+- Per-user memory is consolidated after 20 new messages across that user's chats. Older thread history is summarized in batches of 20 while the newest 25 messages remain verbatim. Shared cross-user memory is maintained separately and is never intended for disclosure.
 - The rolling short-term context remains separate from long-term memory. Chat history is never mixed between private chats or unrelated discussion threads.
 
 ## Private command queue and delivery safety

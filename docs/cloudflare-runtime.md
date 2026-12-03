@@ -1,6 +1,13 @@
 # Cloudflare Telegram Runtime
 
-AIFriend's event-driven runtime is hosted on Cloudflare. GitHub Actions remains the CI and manual-administration plane; Telegram message delivery is handled by the Worker.
+AIFriend's event-driven runtime is hosted on Cloudflare.
+
+## Current release status
+
+- Production Worker `aifriend-runtime` is active at version **#14** (2026-12-03).
+- The user confirmed that the channel-comment routing fix works: direct channel updates are context-only, while the automatic forward in the linked discussion group receives Layla's reply.
+- GitHub `dev` branch `cloudflare/worker.js` contains a separate development implementation and is not identical to production v14.
+- The local working tree contains additional uncommitted memory/RAG, privacy and persona changes. They are development-only and have not been deployed. Reconcile local and remote `dev` before any further deployment. GitHub Actions remains the CI and manual-administration plane; Telegram message delivery is handled by the Worker.
 
 ## Deployed resources
 
@@ -28,7 +35,7 @@ Do not put any of these values in GitHub files, Issues, workflow inputs, commits
 
 Optional non-secret Variables:
 
-- GROQ_MODEL: defaults to openai/gpt-oss-20b; use openai/gpt-oss-120b when higher reasoning quality matters more than cost and speed.
+- GROQ_MODEL: defaults to openai/gpt-oss-120b. If 120B fails after retries, the Worker automatically falls back to openai/gpt-oss-20b.
 - GROQ_COMPOUND_MODEL: defaults to groq/compound-mini for explicit searches and tool-assisted calculations.
 - GROQ_DEEP_RESEARCH_MODEL: defaults to groq/compound for requests that need multiple searches or tool calls.
 - GROQ_VISION_MODEL: defaults to qwen/qwen3.8-27b; used only when an image is actually attached.
@@ -66,15 +73,23 @@ After a successful registration and a live message test, delete \`ADMIN_SETUP_TO
 ## Runtime behavior
 
 - Webhook validates Telegram's \`X-Telegram-Bot-Api-Secret-Token\` header before queuing data.
-- D1 stores an update-ID inbox ledger; the Queue buffers work; a Durable Object serializes processing per chat.
-- Routine text and memory consolidation use Groq openai/gpt-oss-20b by default; set GROQ_MODEL=openai/gpt-oss-120b to opt into the larger model. Images use qwen/qwen3.8-27b via GROQ_VISION_MODEL; voice messages are transcribed with whisper-large-v3-turbo via GROQ_STT_MODEL.
+- Direct `channel_post` and `edited_channel_post` updates are context-only. The automatic forward into the linked discussion group is processed as the post's root; Layla replies to that root inside the discussion group, so Telegram renders the answer as a comment rather than a standalone channel post.
+- Production v14 uses D1 for inbox/outbox delivery state, messages, thread_links and long_term_memory. It supplies up to 12 recent messages plus lexically selected memory facts. The user_memory and conversation_summaries tables exist, but the v14 Worker does not yet use the newer per-user profile and RAG pipeline. The Queue buffers work; a Durable Object serializes processing per chat.
+- Routine text uses openai/gpt-oss-120b and automatically falls back to openai/gpt-oss-20b after primary-model retries. Memory consolidation uses the lower-cost 20B fallback. Images use qwen/qwen3.8-27b; voice messages are transcribed with whisper-large-v3-turbo.
 - Groq Speech-to-Text uses whisper-large-v3-turbo for normal voice messages. Add the caption /translate or “Переведи на английский” to use the audio/translations endpoint with whisper-large-v3; this translation endpoint returns English text and is intentionally not called for ordinary voice messages.
 - Groq Orpheus TTS supports English and Saudi Arabic only and accepts up to 200 characters. It returns WAV; the Worker sends it as a clearly labelled audio document. Russian voice messages are transcribed, but responses remain text because Orpheus does not support Russian.
 - Videos are identified and stored as context metadata but the first Cloudflare runtime does not extract video frames. Layla must not claim to have watched a video.
-- Long-term memory is isolated by private chat or participant ID in groups. It consolidates after 20 new user messages or an explicit remember/forget request. Sensitive personal data and credentials are excluded. Only up to eight topic-relevant facts are injected into each prompt; explicit clear-memory requests delete the current owner's summary and facts without another Groq call.
+- DEV ONLY, not deployed: one Layla identity spans all chats. Per-user memory is keyed by Telegram user ID and consolidates after 20 new messages from that account across chats. The same user's profile follows them between private conversations; private user profiles are not injected into group replies.
+- DEV ONLY, not deployed: RAG v1 retrieves up to 20 older messages from the same chat, thread and Telegram sender, joins the original Layla reply, ranks candidates locally and injects at most three relevant snippets. Retrieval uses D1 only: no embeddings, Vectorize, Workers AI or extra Groq call.
+- DEV ONLY, not deployed: cross-user memory retrieval is disabled. Another participant's private profile is never loaded into the current user's prompt. Shared global memory is not used by automatic replies.
+- DEV ONLY, not deployed: each chat or discussion thread has its own rolling Summary. After 45 new context rows, the oldest 20 are summarized into a cumulative Summary (up to 4000 characters), while the latest 25 messages remain verbatim in the model prompt. Original messages remain in D1. A 500-message local buffer is used by the GitHub Actions fallback path.
+- DEV ONLY, not deployed: strict secrets (passwords, API keys, tokens, cookies, OTPs, private keys, seed/recovery phrases and payment data) are redacted before text updates are queued or archived, and are excluded from memory and summaries. Voice audio still passes to STT before the resulting transcript is redacted.
+- DEV ONLY, not deployed: up to eight relevant facts from the current user's private profile and three relevant same-sender history snippets may be injected. Explicit clear-memory requests delete the current owner's private profile and current thread Summary without another Groq call.
+- DEV ONLY, not deployed: ordinary replies use a smaller dynamic token budget, while explicit research/calculation requests retain a larger budget. Exact one-word channel test posts are ignored before a Groq request.
+- DEV ONLY, not deployed: Layla's style prompt favors short replies to short messages, limits stacked metaphors and repeated rhetorical questions, and requires feminine grammatical self-reference.
 - Uncertain Telegram send results are marked \`delivery_unknown\` and are not blindly retried.
 - Queue consumer retries failed dispatches and sends exhausted messages to \`aifriend-dead-letter\`.
 
 ## Migration
 
-Do not disable the existing GitHub Actions collector before the Cloudflare secrets are configured, Telegram's webhook is registered, and actual text + voice messages have been tested. Telegram's \`getUpdates\` long polling and webhook delivery are mutually exclusive. After webhook activation, the old collector must not be used; GitHub Actions remains available for CI and manually queued ChatGPT operations.
+The production webhook is active. The old GitHub Actions collector must remain disabled because Telegram webhook delivery and polling are mutually exclusive. Telegram's \`getUpdates\` long polling and webhook delivery are mutually exclusive. After webhook activation, the old collector must not be used; GitHub Actions remains available for CI and manually queued ChatGPT operations.

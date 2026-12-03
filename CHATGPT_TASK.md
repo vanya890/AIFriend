@@ -14,21 +14,20 @@ AIFriend's intended production Telegram runtime is Cloudflare Workers. GitHub Ac
 
 ## Cloudflare activation gate
 
-The account contains the aifriend-runtime Worker, its Queue and dead-letter Queue, the aifriend-state D1 database, and the ChatActor Durable Object namespace. The source of truth for the Worker implementation is cloudflare/worker.js on the dev branch.
+The account contains the aifriend-runtime Worker, its Queue and dead-letter Queue, the aifriend-state D1 database, and the ChatActor Durable Object namespace. Production runs Cloudflare Worker `aifriend-runtime` version #14. The GitHub `dev` branch file `cloudflare/worker.js` is a separate development implementation and is not identical to that production version. The local working tree contains additional uncommitted memory/RAG changes; do not deploy them until reconciled and tested.
 
-The 2026-11-28 account audit found the Worker Secrets list empty and the deployed Worker source behind the local dev source. Treat the runtime as provisioned but not active until all of these are true:
-1. Deploy the current, tested cloudflare/worker.js while preserving the existing D1, Queue and Durable Object bindings.
-2. Configure Worker Secrets: TELEGRAM_BOT_TOKEN, GROQ_API_KEY, TELEGRAM_WEBHOOK_SECRET and a temporary ADMIN_SETUP_TOKEN.
-3. Register Telegram's webhook using the Worker admin route.
-4. Verify webhook status and test text, image, voice transcription, explicit translation, supported-language TTS and memory isolation.
-5. Remove ADMIN_SETUP_TOKEN after successful registration. Keep the bot token, Groq key and Telegram webhook secret.
-6. Only then disable the legacy getUpdates collector.
+The production runtime is active. The channel-comment routing fix in Worker version #14 was confirmed by the user on 2026-12-03. Do not repeat webhook setup or disable/enable the collector as part of routine changes. For future releases:
+1. Reconcile local changes with the GitHub `dev` branch and the deployed Worker source.
+2. Run syntax checks and the complete test suite.
+3. Review D1 schema migrations and verify that they preserve existing data.
+4. Deploy the exact tested source while preserving D1, Queue and Durable Object bindings.
+5. Verify the resulting Worker version and perform a real Telegram test before declaring success.
 
 Never put bot tokens, Groq keys, webhook secrets or setup tokens in repository files, Issues, commits, chat messages or logs. Do not read or print their values when inspecting Cloudflare settings.
 
 ## Groq model and capability routing
 
-- Routine text and memory consolidation: openai/gpt-oss-20b. GROQ_MODEL may select openai/gpt-oss-120b for higher-quality reasoning.
+- Routine text generation: openai/gpt-oss-120b by default, with openai/gpt-oss-20b only as a failure fallback. Memory consolidation uses the 20B model to control cost.
 - Images: qwen/qwen3.8-27b via GROQ_VISION_MODEL; it is a preview model and should be used only for actual image inputs.
 - Normal speech transcription: whisper-large-v3-turbo via GROQ_STT_MODEL.
 - Explicit audio-to-English translation: whisper-large-v3 through /audio/translations; use only when the audio caption contains /translate or requests translation into English.
@@ -40,9 +39,11 @@ Never put bot tokens, Groq keys, webhook secrets or setup tokens in repository f
 Layla is a virtual female character: confident, cheeky, cynical, sarcastic and lightly tsundere. She can tease and hide affection behind sharp remarks, but sarcasm must not override useful answers or genuine care in serious situations. Do not turn every response into a performance or claim to be a physical human.
 
 - Short-term context is isolated by chat and discussion thread; do not mix unrelated group discussions.
-- Long-term memory is private and isolated by direct chat or by Telegram user inside a group.
+- Long-term memory is keyed by Telegram user ID and is injected only in that user's private chat. Group replies do not receive private user-profile facts.
 - Memory consolidation runs after 20 new user messages or an explicit remember/forget request. Sensitive personal data and credentials are excluded.
-- Only up to eight topic-relevant facts are injected into a reply prompt; retrieval uses local token normalization and does not make another Groq call.
+- DEV ONLY, not deployed: RAG v1 searches up to 20 older messages using the same chat ID, thread key and sender ID, joins Layla's original reply, ranks locally and injects at most three snippets. It uses D1 and local token overlap only: no embeddings, Vectorize, Workers AI or additional Groq call.
+- Personality quality is reviewed manually by ChatGPT against real production D1 messages and their surrounding context. Do not build an LLM judge or score responses through a weaker Groq model.
+- Cross-user private memory retrieval and automatic shared-memory injection are disabled. Never mix one participant's private history into another participant's prompt.
 - "Очисти всю память" or "забудь всю память" clears the current user's stored summary and facts without a model call. Targeted "забудь ..." requests ask the memory model to remove the matching stable fact keys.
 - Memory facts are not a transcript. Current user statements override stale memory.
 
@@ -135,14 +136,14 @@ Groq automatic replies use the same command ID format `tg-<update_id>` as manual
 
 ## Channel posts and linked discussion threads
 
-A channel post and its automatic forward into the linked discussion group are two Telegram updates representing one logical post. Never treat them as two prompts and never reply to the automatic forward.
+A channel post and its automatic forward into the linked discussion group are two Telegram updates representing one logical post. For the automatic Worker path, the direct channel_post update is context-only and the automatic forward is the reply root: Layla replies to it inside the discussion group, which Telegram displays as a comment under the publication. For manual ChatGPT replies, treat the root as context and reply to a distinct user comment.
 
 - The canonical post identity is `channel_id:post_id`. Read its current text and metadata from `data/state.json.posts[canonical_post_key]`. A later `edited_channel_post` updates that same canonical record; it is not a new unrelated post and does not by itself justify a reply.
-- The automatic forward has type `discussion_post_link`. It is stored in the private discussion chat as context-only, not as a pending prompt. Its `channel_thread` field links the channel post to the discussion group root.
+- In the manual ChatGPT queue, the automatic forward has type `discussion_post_link` and is context-only. In the automatic Worker, the same forwarded root triggers Layla's comment reply. Its `channel_thread` field links the channel post to the discussion group root.
 - A real comment has type `discussion_message`. Use its `channel_thread` object to identify the exact channel post and discussion root. This object contains `channel_id`, `channel_post_id`, `discussion_chat_id`, `discussion_root_id`, and `post_key`.
 - Replies to comments inherit the same `channel_thread` link from the parent comment. Use the linked group chat's private context to read the root and relevant parent/comment messages. Do not mix comments from another root or another channel post.
 - When answering a channel comment, send to `discussion_chat_id` and set `reply_to_message_id` to the actual comment's `message_id`. Do not send the answer into the broadcast channel.
-- A `channel_post` or `edited_channel_post` is content to understand, not an invitation to publish a comment. Respond only to a distinct user comment when a response is warranted, or when the user explicitly asks for a channel-post reply.
+- Direct `channel_post` and `edited_channel_post` updates never trigger a standalone message in the broadcast channel. The automatic Worker responds through the linked discussion root; the manual ChatGPT path responds only to a distinct user comment unless explicitly asked otherwise.
 - Edited group messages arrive as `edited_message` updates and replace the existing message in context by the stable identity `telegram:<chat_id>:<message_id>`. Treat an edit as a revision, not a second comment. Check whether the original message already received a bot reply; do not repeat the same answer merely because the author edited their comment.
 - Before writing a command, deduplicate by the comment's `update_id` and stable event identity `telegram:<discussion_chat_id>:<message_id>`. Check sent, failed, and queued command markers. Never create a second reply because the same post appears in both the channel and its linked group.
 - If `channel_thread` is absent, do not guess which post the group message belongs to. Treat it as an unlinked group message and reply only when its own context clearly warrants it.

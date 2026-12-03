@@ -19,7 +19,9 @@ import {
   makeGroqCommandId,
   prepareGroqCommands,
   selectRepresentativeFrameFiles,
-  selectGroqContextEntries
+  selectGroqContextEntries,
+  maybeConsolidateConversationSummary,
+  buildConversationSummaryMessages
 } from "../src/groq-worker.js";
 
 function privateEvent(overrides = {}) {
@@ -100,6 +102,52 @@ test("builds isolated chat history and attaches media only to the current event"
   assert.match(messages[1].content, /Старое сообщение/);
   assert.equal(messages[2].content.length, 2);
   assert.equal(messages[2].content[1].type, "image_url");
+});
+
+test("summarizes older thread messages while preserving the newest 25 in the live context", async () => {
+  const chat = { messages: [], summaries: {} };
+  for (let id = 1; id <= 50; id++) {
+    chat.messages.push({
+      role: id % 2 === 0 ? "assistant" : "user",
+      message_id: id,
+      update_id: id,
+      text: "Сообщение " + id,
+      sender: { display_name: "Пользователь" }
+    });
+  }
+  const event = privateEvent({
+    update_id: 50,
+    event_id: "telegram:123:50",
+    message_id: 50,
+    text: "Сообщение 50"
+  });
+  let requested;
+  const summary = await maybeConsolidateConversationSummary(event, chat, {
+    apiKey: "test-secret",
+    fetchImpl: async (_url, options) => {
+      requested = JSON.parse(options.body);
+      return {
+        ok: true,
+        async json() {
+          return { choices: [{ message: { content: JSON.stringify({
+            summary: "Ранее обсудили настройку бота и договорились об очередях."
+          }) } }] };
+        }
+      };
+    }
+  });
+
+  assert.equal(requested.model, "openai/gpt-oss-20b");
+  assert.match(requested.messages[1].content, /Сообщение 20/u);
+  assert.doesNotMatch(requested.messages[1].content, /Сообщение 21/u);
+  assert.equal(summary, "Ранее обсудили настройку бота и договорились об очередях.");
+  assert.equal(chat.summaries.private.last_message_id, 20);
+
+  const structured = buildConversationSummaryMessages("Предыстория", [
+    { role: "user", text: "Новый факт" }
+  ]);
+  assert.match(structured[1].content, /Предыстория/u);
+  assert.match(structured[1].content, /Новый факт/u);
 });
 
 test("keeps image-only current messages in the multimodal prompt", () => {
@@ -443,8 +491,23 @@ test("uses Layla's persona and injects only relevant long-term facts", () => {
   });
   assert.match(SYSTEM_PROMPT, /Layla/);
   assert.match(SYSTEM_PROMPT, /цундере/iu);
+  assert.match(SYSTEM_PROMPT, /женские грамматические формы/iu);
+  assert.match(SYSTEM_PROMPT, /не заканчивай каждый ответ вопросом/iu);
+  assert.match(SYSTEM_PROMPT, /короткие сообщения обычно заслуживают короткого ответа/iu);
   assert.match(messages[0].content, /Собеседник предпочитает русский язык/);
   assert.match(messages[0].content, /ДОЛГОВРЕМЕННАЯ ПАМЯТЬ/);
   assert.match(messages[0].content, /robotics: Разрабатывает робототехнику/);
   assert.doesNotMatch(messages[0].content, /games: Любит Skyrim/);
+
+  const groupEvent = privateEvent({
+    type: "discussion_message",
+    chat_id: -100200,
+    sender: { user_id: 42, display_name: "Пользователь" }
+  });
+  const groupMessages = buildGroqMessages({ messages: [groupEvent] }, groupEvent, [], {
+    summary: "Личная память этого участника не должна попадать в группу.",
+    facts: [{ key: "private-project", value: "Личный проект пользователя" }]
+  });
+  assert.doesNotMatch(groupMessages[0].content, /Личная память этого участника|private-project/u);
+  assert.match(SYSTEM_PROMPT, /СТРОГИЕ СЕКРЕТЫ/u);
 });

@@ -32,6 +32,12 @@ CREATE INDEX IF NOT EXISTS idx_messages_context
 CREATE INDEX IF NOT EXISTS idx_messages_sender
   ON messages(chat_id, sender_id, update_id);
 
+CREATE INDEX IF NOT EXISTS idx_messages_owner_thread_history
+  ON messages(chat_id, thread_key, sender_id, role, id DESC);
+
+CREATE INDEX IF NOT EXISTS idx_messages_reply_target
+  ON messages(chat_id, thread_key, reply_to_message_id, role);
+
 CREATE TABLE IF NOT EXISTS thread_links (
   discussion_chat_id TEXT NOT NULL,
   message_id INTEGER NOT NULL,
@@ -54,6 +60,41 @@ CREATE TABLE IF NOT EXISTS long_term_memory (
   updated_at TEXT NOT NULL,
   PRIMARY KEY (chat_id, owner_key)
 );
+
+
+CREATE TABLE IF NOT EXISTS user_memory (
+  owner_user_id TEXT PRIMARY KEY,
+  summary TEXT NOT NULL DEFAULT '',
+  facts_json TEXT NOT NULL DEFAULT '[]',
+  last_message_row_id INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS conversation_summaries (
+  chat_id TEXT NOT NULL,
+  thread_key TEXT NOT NULL,
+  summary TEXT NOT NULL DEFAULT '',
+  last_message_row_id INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (chat_id, thread_key)
+);
+
+CREATE TABLE IF NOT EXISTS shared_memory (
+  memory_key TEXT PRIMARY KEY,
+  summary TEXT NOT NULL DEFAULT '',
+  facts_json TEXT NOT NULL DEFAULT '[]',
+  last_message_id INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_messages_global_memory
+  ON messages(id, role);
+
+CREATE INDEX IF NOT EXISTS idx_messages_owner_memory
+  ON messages(sender_id, role, id);
+
+CREATE INDEX IF NOT EXISTS idx_messages_thread_summary
+  ON messages(chat_id, thread_key, id);
 
 CREATE TABLE IF NOT EXISTS outbox (
   command_id TEXT PRIMARY KEY,
