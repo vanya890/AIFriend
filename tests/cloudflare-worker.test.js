@@ -36,7 +36,8 @@ import {
   duplicateOutboxStatus,
   audioFilename,
   selectVideoFrameTimes,
-  analyzeTelegramVideo
+  analyzeTelegramVideo,
+  typingActionPayload
 } from "../cloudflare/worker.js";
 
 test("Layla prompt preserves natural brevity, female self-reference and non-template replies", () => {
@@ -157,6 +158,34 @@ test("suppresses direct channel updates and replies through the linked discussio
   assert.equal(reply.isChannelPost, true);
 });
 
+test("builds Telegram typing actions for chats, forum topics and business messages", () => {
+  assert.deepEqual(typingActionPayload({
+    chatId: "123",
+    messageThreadId: null
+  }), {
+    chat_id: "123",
+    action: "typing"
+  });
+  assert.deepEqual(typingActionPayload({
+    chatId: "-100123",
+    messageThreadId: 456
+  }), {
+    chat_id: "-100123",
+    action: "typing",
+    message_thread_id: 456
+  });
+  assert.deepEqual(typingActionPayload({
+    chatId: "123",
+    businessConnectionId: "business-connection"
+  }), {
+    chat_id: "123",
+    action: "typing",
+    business_connection_id: "business-connection"
+  });
+  assert.equal(typingActionPayload({ guestQueryId: "inline-guest" }), null);
+  assert.equal(typingActionPayload({ chatId: "" }), null);
+});
+
 test("webhook secret comparison rejects missing, mismatched and partial secrets", () => {
   assert.equal(constantTimeEqual("secret-token", "secret-token"), true);
   assert.equal(constantTimeEqual("secret-token", "secret-tokenx"), false);
@@ -203,7 +232,7 @@ test("classifies automatic video forwards with duration and Telegram thumbnail m
   assert.equal(event.media.thumbnailFileId, "video-thumb");
 });
 
-test("extracts three representative video frames and transcribes its audio through the MEDIA binding", async () => {
+test("builds a nine-frame video storyboard and transcribes its audio through the MEDIA binding", async () => {
   const originalFetch = globalThis.fetch;
   const mediaCalls = [];
   globalThis.fetch = async (input) => {
@@ -229,7 +258,7 @@ test("extracts three representative video frames and transcribes its audio throu
         output(options) {
           mediaCalls.push(options);
           return {
-            response: async () => options.mode === "frame"
+            response: async () => options.mode === "spritesheet" || options.mode === "frame"
               ? new Response(new Uint8Array([0xff, 0xd8, 0xff]))
               : new Response(new Uint8Array([1, 2, 3]))
           };
@@ -247,12 +276,68 @@ test("extracts three representative video frames and transcribes its audio throu
       MEDIA: media
     });
 
+    assert.equal(result.parts.length, 1);
+    assert.equal(result.frameCount, 9);
+    assert.equal(result.transcript, "Привет из ролика");
+    assert.equal(mediaCalls[0].mode, "spritesheet");
+    assert.equal(mediaCalls[0].imageCount, 9);
+    assert.equal(mediaCalls[0].duration, "10s");
+    assert.equal(mediaCalls[1].mode, "audio");
+    assert.equal(mediaCalls[1].duration, "10s");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("falls back to individual frames when the video storyboard transform fails", async () => {
+  const originalFetch = globalThis.fetch;
+  const mediaCalls = [];
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    if (url.includes("/getFile")) {
+      return new Response(JSON.stringify({
+        ok: true, result: { file_path: "videos/clip.mp4", file_size: 3 }
+      }), { headers: { "content-type": "application/json" } });
+    }
+    if (url.includes("/file/bot")) return new Response(new Uint8Array([1, 2, 3]));
+    if (url.endsWith("/audio/transcriptions")) {
+      return new Response(JSON.stringify({ text: "Речь из видео", language: "ru" }), {
+        headers: { "content-type": "application/json" }
+      });
+    }
+    throw new Error("Unexpected fetch in frame fallback test: " + url);
+  };
+
+  const media = {
+    input() {
+      return {
+        transform() { return this; },
+        output(options) {
+          mediaCalls.push(options);
+          return {
+            response: async () => options.mode === "spritesheet"
+              ? new Response("unsupported", { status: 501 })
+              : options.mode === "frame"
+                ? new Response(new Uint8Array([0xff, 0xd8, 0xff]))
+                : new Response(new Uint8Array([1, 2, 3]))
+          };
+        }
+      };
+    }
+  };
+
+  try {
+    const result = await analyzeTelegramVideo({
+      media: { fileId: "video-file", duration: 10 }
+    }, {
+      TELEGRAM_BOT_TOKEN: "test-token",
+      GROQ_API_KEY: "test-groq-key",
+      MEDIA: media
+    });
     assert.equal(result.parts.length, 3);
     assert.equal(result.frameCount, 3);
-    assert.equal(result.transcript, "Привет из ролика");
-    assert.deepEqual(mediaCalls.slice(0, 3).map(item => item.time), ["0s", "5s", "9.7s"]);
-    assert.equal(mediaCalls[3].mode, "audio");
-    assert.equal(mediaCalls[3].duration, "10s");
+    assert.deepEqual(mediaCalls.filter(item => item.mode === "frame").map(item => item.time), ["0s", "5s", "9.7s"]);
+    assert.equal(result.transcript, "Речь из видео");
   } finally {
     globalThis.fetch = originalFetch;
   }

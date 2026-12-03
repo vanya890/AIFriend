@@ -4,14 +4,14 @@ AIFriend's event-driven runtime is hosted on Cloudflare.
 
 ## Current release status
 
-- Production Worker `aifriend-runtime` is active at version **#16**, version ID `5096f91f-f431-415a-ae4a-1d2daf75331d`, deployed 2026-12-03. Deployment ID: `cd529890-c7e9-4a3a-88e2-8d3e560397ea`.
-- The user confirmed that the channel-comment routing fix works: direct channel updates are context-only, while the automatic forward in the linked discussion group receives Layla's reply.
-- GitHub `main` and `dev` are synchronized after merging PR #47. The deployed Worker source matches the repository file.
-- Version #15 added D1 RAG, isolated per-user memory, response-style guardrails and strict secret redaction. Version #16 adds nested-comment and anonymous channel-author thread resolution. GitHub Actions remains the CI and manual-administration plane; Telegram message delivery is handled by the Worker.
+- Production Worker `aifriend-runtime` is active at version **#19**, version ID `2fc22205-adc3-4271-b93a-aed909d1f7aa`, deployed 2026-12-03. Deployment ID: `189f2a23-1e81-4557-9917-f3392179565d`.
+- The automatic-forward discussion routing remains unchanged. Worker v19 now requires comments on channel publications and adds multimodal image/audio/video analysis.
+- GitHub `main` and `dev` are synchronized after merging PR #50. The deployed Worker source matches `cloudflare/worker.js` on both branches.
+- Versions #15-#16 added D1 RAG, isolated per-user memory, response-style guardrails, strict secret redaction and nested/anonymous discussion-thread resolution. PR #49 introduced mandatory channel comments and media processing; PR #50 hardened video fallback and frame sampling. GitHub Actions remains the CI and manual-administration plane; Telegram delivery is handled by the Worker.
 - Worker bindings, compatibility date/flags, D1, Queue and Durable Object namespace were preserved. All three RAG/thread-resolution indexes already exist in production D1.
-- The active Telegram webhook subscription was not changed. A fresh Telegram message/comment test against version #16 is still pending.
+- The active Telegram webhook subscription was not changed. The previous channel-post delivery path was confirmed before v19; no new channel publication has arrived since the v19 deployment, so live media validation remains pending.
 - Two inbox records from 2026-11-28 were still marked queued despite having no linked message/outbox and exceeding the Queue's 24-hour Free retention. They were marked `expired` with `stale_queue_expired`; the audit rows were retained.
-- PRs #45, #46 and #47 are merged; there are no open PRs. Historical remote feature branches that are not merged into `main` were preserved rather than deleted.
+- PRs #45, #46, #47, #49 and #50 are merged; there are no open PRs. Historical remote feature branches that are not merged into `main` were preserved rather than deleted.
 
 ## Deployed resources
 
@@ -76,7 +76,7 @@ After any deliberate webhook recovery, delete \`ADMIN_SETUP_TOKEN\` from Worker 
 
 ## Runtime behavior
 
-Production Worker `aifriend-runtime` version **#17** is active. The deployed source is the same `cloudflare/worker.js` committed to GitHub `main` and `dev`. The upload replaced script content only; existing bindings, compatibility date/flags, D1 database, Queue and Durable Object namespace were preserved.
+Production Worker `aifriend-runtime` version **#19** is active. The deployed source is the same `cloudflare/worker.js` committed to GitHub `main` and `dev`. The upload replaced script content only; existing bindings, compatibility date/flags, D1 database, Queue and Durable Object namespace were preserved.
 
 - Webhook validates Telegram's `X-Telegram-Bot-Api-Secret-Token` header before queuing data.
 - Direct `channel_post` and `edited_channel_post` updates are context-only. The automatic forward into the linked discussion group is processed as the post's root; Layla replies to that root inside the discussion group, so Telegram renders the answer as a comment rather than a standalone channel post.
@@ -99,11 +99,11 @@ Production Worker `aifriend-runtime` version **#17** is active. The deployed sou
 - Uncertain Telegram send results are marked `delivery_unknown` and are not blindly retried.
 - Queue consumer retries failed dispatches and sends exhausted messages to `aifriend-dead-letter`.
 
-Worker v17 deployment status and real Telegram media tests are recorded in the release report below.
+Worker v19 is deployed at 100%. `/health` is healthy; no new Telegram media post has yet exercised the deployed analysis path end-to-end.
 
 ## Telegram update support
 
-Worker v17 code supports the update types listed in `TELEGRAM_ALLOWED_UPDATES`, including channel posts/edits, ordinary and Business messages, guest messages, reactions, callbacks, inline/widget queries, membership and join-request changes, boosts, polls, payment updates, subscriptions and bot-management events.
+Worker v19 code supports the update types listed in `TELEGRAM_ALLOWED_UPDATES`, including channel posts/edits, ordinary and Business messages, guest messages, reactions, callbacks, inline/widget queries, membership and join-request changes, boosts, polls, payment updates, subscriptions and bot-management events.
 
 - The active Telegram webhook subscription was deliberately left unchanged during this deployment. Only update types already subscribed by Telegram will arrive; auxiliary update types require a deliberate webhook re-registration.
 - Direct `channel_post` and `edited_channel_post` updates are stored as context-only and never trigger a standalone bot post in the broadcast channel.
@@ -146,7 +146,7 @@ The current production sample is small (six sent Outbox records and 38 stored me
 
 ## Repository branch audit
 
-The active long-lived branch structure is `main` + `dev`. Both are synchronized after PR #47; PRs #45, #46 and #47 are merged, and there are no open PRs.
+The active long-lived branch structure is `main` + `dev`. Both are synchronized after PR #50; PRs #45, #46, #47, #49 and #50 are merged, and there are no open PRs.
 
 Seven remote branches were deleted because `git cherry` confirmed that their changes were already patch-equivalent to `main`:
 - `fix/aifriend-image-memory`
@@ -168,14 +168,17 @@ Grouped by purpose:
 The relevant discussion-thread logic from the current `src/threads.js` was adapted into Cloudflare Worker v16: nested replies inherit the stored parent thread, and anonymous channel-authored messages without thread metadata are mapped only when exactly one known post can match. Ambiguous cases remain unlinked. No unique branch work was discarded.
 
 
-## Worker v17: channel comments and multimodal publication analysis (2026-12-03)
+## Worker v19: channel comments and multimodal publication analysis (2026-12-03)
 
 - Every automatic channel forward in the linked discussion group enters comment generation. Short captions and captions such as `Тест` are no longer discarded by a pre-generation filter.
 - Channel prompts explicitly require a concise comment. If Groq returns `NO_REPLY`, the Worker retries once with a focused instruction; if it still refuses, a truthful fallback comment is sent instead of silently ignoring the post.
 - Image downloads and audio transcription failures are handled without dropping the publication. The caption and known media type remain available to comment generation.
-- The Worker has a Cloudflare `MEDIA` binding. For videos within Telegram Bot API's 20 MiB download ceiling, it requests up to three representative JPEG frames (at roughly 0%, 50% and near the end of the video) and extracts up to 60 seconds of audio. Frames are passed to Groq Vision; extracted audio is transcribed with Groq Whisper. The caption, transcript and frames are combined in one comment-generation context.
+- The Worker has a Cloudflare `MEDIA` binding. For videos within Telegram Bot API's 20 MiB download ceiling, it requests a nine-frame JPEG storyboard (opening, intermediate and near-end moments) and extracts up to 60 seconds of audio. Frames are passed to Groq Vision; extracted audio is transcribed with Groq Whisper. The caption, transcript and frames are combined in one comment-generation context.
 - When frame extraction fails, the Worker falls back to Telegram's thumbnail if present. It never tells Layla to claim that she watched frames that were not actually extracted. Audio extraction/transcription failure does not suppress the comment.
 - The `MEDIA` binding is documented by Cloudflare as public open beta, with binding operations unbilled during beta. This is a temporary pricing condition, not a permanent free-tier guarantee. Re-check the current terms before beta ends; no paid Cloudflare service was added.
 - Telegram Bot API `getFile` currently limits bot downloads to 20 MiB. Longer or larger videos therefore remain unsupported by this path unless Telegram's Bot API limits or the transport architecture change.
+
+- While a reply is being prepared, the Worker calls Telegram `sendChatAction` with `typing` immediately, then refreshes it every four seconds. The five-second Telegram action window is therefore renewed during long model, media and memory operations.
+- Typing actions are scoped to the current chat, forum topic and Business connection when applicable. They stop as soon as the answer is ready to send and are also cancelled in a `finally` block on every early return or error. Failed typing requests are logged without blocking answer generation (three-second request timeout).
 
 Validation before release: `npm run check` and `npm test` must pass. End-to-end production tests must include text, photo, audio document/voice, and a video with an audible track; verify the reply is attached to the linked discussion root and inspect D1 inbox/outbox delivery status.

@@ -11,12 +11,15 @@ AIFriend's intended production Telegram runtime is Cloudflare Workers. GitHub Ac
 - Groq is the automatic reply provider. Groq API failures are not automatically handed to ChatGPT.
 - GitHub Actions runs tests, deployment and manually requested operations. Do not build an endless workflow chain or run a long-lived Actions poller.
 - Telegram webhook delivery and getUpdates polling cannot run together. After a successful webhook cutover, never run the old collect_updates workflow.
+- Every automatic channel-post forward in the linked discussion group must trigger a comment. Do not suppress short/test-like captions; retry a `NO_REPLY` result once, then use a truthful fallback.
+- Channel photos go to Groq Vision; audio messages/documents go through Groq Whisper. Video posts use Cloudflare's `MEDIA` binding to extract up to three representative frames (opening, midpoint, near end) and up to 60 seconds of audio for Groq Vision and Whisper. Telegram Bot API `getFile` limits downloads to 20 MiB.
+- Cloudflare currently documents binding-based Media Transformations as unbilled while the binding remains in public beta. This is not a permanent free-tier guarantee; re-check billing terms before beta ends.
 
 ## Cloudflare activation gate
 
-The account contains the aifriend-runtime Worker, its Queue and dead-letter Queue, the aifriend-state D1 database, and the ChatActor Durable Object namespace. Production runs Cloudflare Worker `aifriend-runtime` version #16 (version ID `5096f91f-f431-415a-ae4a-1d2daf75331d`). GitHub `main` and `dev` are synchronized after PR #47 was merged. The deployed source includes expanded Telegram update handling, D1 RAG, isolated per-user memory, response-style guardrails, strict secret redaction and nested/anonymous discussion-thread resolution. The active webhook subscription was left unchanged; a fresh Telegram message/comment test against v16 is still pending.
+The account contains the aifriend-runtime Worker, its Queue and dead-letter Queue, the aifriend-state D1 database, the ChatActor Durable Object namespace and the Cloudflare MEDIA binding. Production runs Cloudflare Worker `aifriend-runtime` version #19 (version ID `2fc22205-adc3-4271-b93a-aed909d1f7aa`; deployment `189f2a23-1e81-4557-9917-f3392179565d`, 100%). GitHub `main` and `dev` are synchronized after PR #50. The deployed source includes D1 RAG, isolated per-user memory, strict secret redaction, nested/anonymous thread resolution, mandatory channel comments, multimodal image/audio/video processing and periodic Telegram typing indicators. The webhook subscription was left unchanged; the health check is successful, but a new real channel media post is still required for end-to-end verification.
 
-The production runtime is active. The channel-comment routing fix in Worker version #14 was confirmed by the user on 2026-12-03; Worker v15 added RAG, privacy and persona improvements; Worker v16 adds nested and anonymous channel-author thread resolution. Do not repeat webhook setup or disable/enable the collector as part of routine changes. For future releases:
+The production runtime is active. The channel-comment routing fix in Worker version #14 was confirmed on 2026-12-03; v15 added RAG and privacy safeguards; v16 added nested/anonymous thread resolution; v19 adds mandatory publication comments and image/audio/video analysis. Do not repeat webhook setup or disable/enable the collector as part of routine changes. The webhook was not re-registered. No new channel post has arrived since v19 deployment, so request a real text/photo/audio/video post before claiming live media validation. For future releases:
 1. Keep the local `dev` branch synchronized with `origin/dev`; compare the Worker source against the live production version before release.
 2. Run syntax checks and the complete test suite.
 3. Review D1 schema migrations and verify that they preserve existing data.
@@ -39,11 +42,11 @@ Never put bot tokens, Groq keys, webhook secrets or setup tokens in repository f
 Layla is a virtual female character: confident, observant and independent, with dry humor and a light tsundere edge. Sarcasm and teasing are optional, not mandatory. She answers the actual point first, avoids theatrical metaphors and forced questions, and remains considerate in serious situations. Use feminine grammatical self-reference. Do not claim to be a physical human.
 
 - Short-term context is isolated by chat and discussion thread; do not mix unrelated group discussions.
-- Production v16: long-term profile memory is keyed by Telegram user ID and injected only in that user's private chat. Group replies do not receive private user-profile facts.
-- Production v16: per-user memory consolidation runs after 20 new user messages or an explicit remember/forget request. Sensitive personal data and credentials are excluded. It uses the 20B model to control cost.
-- Production v16: RAG v1 searches up to 20 older messages using the same chat ID, thread key and sender ID, joins Layla's original reply, ranks locally and injects at most three snippets. It uses D1 and local token overlap only: no embeddings, Vectorize, Workers AI or additional Groq call.
+- Production v19: long-term profile memory is keyed by Telegram user ID and injected only in that user's private chat. Group replies do not receive private user-profile facts.
+- Production v19: per-user memory consolidation runs after 20 new user messages or an explicit remember/forget request. Sensitive personal data and credentials are excluded. It uses the 20B model to control cost.
+- Production v19: RAG v1 searches up to 20 older messages using the same chat ID, thread key and sender ID, joins Layla's original reply, ranks locally and injects at most three snippets. It uses D1 and local token overlap only: no embeddings, Vectorize, Workers AI or additional Groq call.
 - Personality quality is reviewed manually by ChatGPT against real production D1 messages and their surrounding context. Do not build an LLM judge or score responses through a weaker Groq model.
-- Production v16: cross-user private memory retrieval and automatic shared-memory injection are disabled. Never mix one participant's private history into another participant's prompt.
+- Production v19: cross-user private memory retrieval and automatic shared-memory injection are disabled. Never mix one participant's private history into another participant's prompt.
 - "Очисти всю память" or "забудь всю память" clears the current user's stored summary and facts without a model call. Targeted "забудь ..." requests ask the memory model to remove the matching stable fact keys.
 - Memory facts are not a transcript. Current user statements override stale memory.
 
