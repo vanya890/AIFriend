@@ -1,6 +1,6 @@
 # Layla response quality evaluation
 
-> Status: development baseline. The prompt and RAG changes described here are in the local working tree and are not deployed to production Worker v14.
+> Status: manual baseline from production v14. The improved prompt, RAG, privacy safeguards and reply-target fix were deployed in Worker v15 on 2026-12-03. A new post-deployment sample is still required.
 
 ## Why this exists
 
@@ -26,7 +26,7 @@ Four assistant replies could be paired directly with a user message, one was pai
 
 No raw participant text, chat IDs or sender identifiers are stored in this report.
 
-## Current development prompt guardrails
+## Deployed prompt guardrails (Worker v15)
 
 - Match reply length to the conversational signal; short messages normally get short replies.
 - Do not stack several metaphors, jokes or rhetorical questions in one response.
@@ -79,7 +79,7 @@ Track issue labels separately:
 
 ## RAG v1 evaluation
 
-The development implementation:
+The deployed Worker v15 implementation:
 - searches at most 20 older user messages;
 - scopes retrieval by `chat_id`, `thread_key` and `sender_id`;
 - joins the assistant reply to the matching user message;
@@ -96,19 +96,25 @@ Measure retrieval separately from answer quality:
 
 ## Next evaluation stage
 
-After the development code is reconciled and deployed, collect at least 30–50 replies across private chats, linked discussion comments and different message lengths. Review a small anonymized sample manually first.
+After a fresh Telegram test exercises Worker v15, collect at least 30–50 replies across private chats, linked discussion comments and different message lengths. Review a small anonymized sample manually first.
 
 Quality evaluation is manual and performed by ChatGPT against the real production messages and their surrounding context. Do not build an LLM judge or send bot replies to a weaker Groq model for personality scoring. Keep only anonymized findings and scores in this document; do not copy private conversation logs into the repository.
 
-## Release gate
+## Release and post-deployment verification
 
-Do not deploy a prompt or memory change solely because its unit tests pass. Require:
+Do not deploy a prompt or memory change solely because its unit tests pass.
+
+Pre-deployment requirements:
 1. `npm run check` passes;
 2. `npm test` passes;
 3. retrieval tests prove same-user and same-thread isolation;
-4. a fixed output sample is reviewed against the rubric;
-5. the production Worker version is verified after deployment;
-6. a real Telegram test confirms the behavior.
+4. the existing production output sample is manually reviewed against the rubric.
+
+Post-deployment requirements:
+5. verify the exact production Worker version and preserved bindings;
+6. run a real Telegram private-message test and a linked-channel post/comment test;
+7. review the resulting D1 messages/outbox rows and Worker logs;
+8. collect a new anonymized response sample before claiming improved naturalness.
 
 ## Manual production review — 2026-12-03
 
@@ -129,8 +135,8 @@ Approximate mean across this tiny mixed sample: context fit **3.2/5**, naturalne
 
 - Six Outbox records are marked `sent`, each with a Telegram message ID.
 - The latest root-post test was stored in the discussion group and answered by a message replying to that root. The D1 timestamps show about 0.74 seconds between the forwarded post and the assistant message being stored.
-- The preceding discussion-comment reply was delivered, but production v13 replied to the comment's parent message rather than directly to the comment. The development Worker now uses the incoming message ID as the reply target.
-- There were no Worker error events or OTel error spans in the 48 hours before this audit.
+- The preceding discussion-comment reply was delivered, but production v13 replied to the comment's parent message rather than directly to the comment. Worker v15 now uses the incoming message ID as the reply target; this correction still needs a fresh live Telegram test.
+- There were no Worker error events or OTel error spans in the 48 hours before the v15 deployment. No new Telegram event has exercised v15 yet.
 - The 42 error events in the preceding seven-day window all belong to older Worker versions. The Durable Object RPC failure and dead-letter events are associated with version 8; they do not appear in the recent v13/v14 window.
 - Two inbox records from 2026-11-28 remain in `queued` with no matching message or Outbox record. Their original payloads are not available in D1, and they were not replayed because their delivery outcome cannot be established.
 
@@ -138,10 +144,10 @@ Approximate mean across this tiny mixed sample: context fit **3.2/5**, naturalne
 
 The production v14 prompt overweights the words "наглая", "циничная", "саркастичная" and "цундере", while simultaneously telling the model to answer every incoming message and to react to channel posts. It does not impose a concrete reply-length budget or clearly separate linked channel discussions from ordinary group chat. This encourages a one-note, overactive persona.
 
-The development prompt now treats dry humor and teasing as optional rather than mandatory, explicitly separates channel-discussion reactions from ordinary group participation, and prioritizes concise, context-specific replies. Routine generation also receives a smaller token budget; explicit research/calculation requests retain a larger budget. Exact one-word channel test posts are ignored before a Groq request.
+The deployed v15 prompt treats dry humor and teasing as optional rather than mandatory, explicitly separates channel-discussion reactions from ordinary group participation, and prioritizes concise, context-specific replies. Routine generation receives a smaller dynamic token budget; explicit research/calculation requests retain a larger budget. Exact one-word channel test posts are ignored before a Groq request.
 
 ### Remaining limitations
 
 - Six production replies are insufficient to estimate long-term repetition or consistency.
 - Worker telemetry does not preserve Groq's full prompt/response payload, so this audit used D1's stored assistant outputs and message context, not a replay of the exact model request.
-- The prompt and RAG changes remain development-only until branch reconciliation, complete tests and a new production deployment.
+- Worker v15 is deployed and the code/test/repository checks passed. The active webhook subscription was left unchanged; a fresh private message, channel post and discussion-comment test is still needed to evaluate v15's actual generated output and delivery.
