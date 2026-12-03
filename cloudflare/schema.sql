@@ -51,6 +51,9 @@ CREATE TABLE IF NOT EXISTS thread_links (
 CREATE INDEX IF NOT EXISTS idx_thread_links_thread
   ON thread_links(discussion_chat_id, thread_key);
 
+CREATE INDEX IF NOT EXISTS idx_thread_links_discussion_channel
+  ON thread_links(discussion_chat_id, channel_id, thread_key);
+
 CREATE TABLE IF NOT EXISTS long_term_memory (
   chat_id TEXT NOT NULL,
   owner_key TEXT NOT NULL,

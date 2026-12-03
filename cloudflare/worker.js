@@ -1290,6 +1290,39 @@ async function answerWidgetUpdate(update, env, type) {
   await setInboxStatus(env, update.update_id, "answered");
 }
 
+export async function resolveDiscussionThreadLink(db, event) {
+  if (event.replyToMessageId) {
+    const direct = await db.prepare(
+      "SELECT thread_key FROM thread_links WHERE discussion_chat_id = ? AND message_id = ?"
+    ).bind(event.chatId, event.replyToMessageId).first();
+    if (direct?.thread_key) return direct.thread_key;
+    const parent = await db.prepare(
+      "SELECT thread_key FROM messages WHERE chat_id = ? AND message_id = ? ORDER BY id DESC LIMIT 1"
+    ).bind(event.chatId, event.replyToMessageId).first();
+    if (parent?.thread_key) return parent.thread_key;
+  }
+  if (event.messageThreadId) {
+    const root = await db.prepare(
+      "SELECT thread_key FROM thread_links WHERE discussion_chat_id = ? AND message_id = ?"
+    ).bind(event.chatId, event.messageThreadId).first();
+    if (root?.thread_key) return root.thread_key;
+    const thread = await db.prepare(
+      "SELECT thread_key FROM messages WHERE chat_id = ? AND message_id = ? ORDER BY id DESC LIMIT 1"
+    ).bind(event.chatId, event.messageThreadId).first();
+    if (thread?.thread_key) return thread.thread_key;
+  }
+  // A nested reply may target a comment rather than the channel root; messages stores the resolved thread key for every processed comment.
+  // Anonymous channel-authored messages can omit both reply and thread IDs. Resolve them only when exactly one post from that channel is known in this discussion group.
+  if (event.senderChatId) {
+    const candidates = await db.prepare(
+      "SELECT DISTINCT thread_key FROM thread_links WHERE discussion_chat_id = ? AND channel_id = ? LIMIT 2"
+    ).bind(event.chatId, event.senderChatId).all();
+    const keys = [...new Set((candidates.results || []).map(row => row.thread_key).filter(Boolean))];
+    if (keys.length === 1) return keys[0];
+  }
+  return null;
+}
+
 async function processTelegramUpdate(update, env) {
   const updateId = Number(update?.update_id);
   if (!Number.isSafeInteger(updateId)) return;
@@ -1385,18 +1418,8 @@ async function processTelegramUpdate(update, env) {
   }
 
   if (event.kind === "discussion_candidate") {
-    let link = null;
-    if (event.replyToMessageId) {
-      link = await env.DB.prepare(
-        "SELECT thread_key FROM thread_links WHERE discussion_chat_id = ? AND message_id = ?"
-      ).bind(event.chatId, event.replyToMessageId).first();
-    }
-    if (!link && event.messageThreadId) {
-      link = await env.DB.prepare(
-        "SELECT thread_key FROM thread_links WHERE discussion_chat_id = ? AND message_id = ?"
-      ).bind(event.chatId, event.messageThreadId).first();
-    }
-    if (link?.thread_key) event.threadKey = link.thread_key;
+    const threadKey = await resolveDiscussionThreadLink(env.DB, event);
+    if (threadKey) event.threadKey = threadKey;
   }
 
   if (event.isAuxiliaryEvent && event.replyToMessageId) {

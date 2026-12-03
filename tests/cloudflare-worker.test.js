@@ -8,6 +8,7 @@ import {
   isNonSubstantiveChannelPost,
   telegramReplyTargetMessageId,
   replyTokenBudget,
+  resolveDiscussionThreadLink,
   classifyTelegramUpdate,
   classifyAuxiliaryUpdate,
   getTelegramUpdateType,
@@ -53,6 +54,63 @@ test("uses a small reply budget for short chat and channel messages", () => {
   assert.equal(replyTokenBudget({ role: "user" }, "Найди в интернете свежие данные и сравни варианты"), 1200);
 });
 
+test("resolves anonymous channel-authored comments only when the discussion mapping is unambiguous", async () => {
+  const makeDb = (firstResults = [], allResults = []) => {
+    const calls = [];
+    return {
+      calls,
+      prepare(sql) {
+        return {
+          bind(...args) {
+            calls.push({ sql, args });
+            return {
+              first: async () => firstResults.shift() || null,
+              all: async () => ({ results: allResults })
+            };
+          }
+        };
+      }
+    };
+  };
+
+  const directDb = makeDb([{ thread_key: "channel:-1001:55" }]);
+  assert.equal(await resolveDiscussionThreadLink(directDb, {
+    chatId: "-2001", replyToMessageId: 701, messageThreadId: 700
+  }), "channel:-1001:55");
+  assert.equal(directDb.calls.length, 1);
+
+  const rootDb = makeDb([{ thread_key: "channel:-1001:56" }]);
+  assert.equal(await resolveDiscussionThreadLink(rootDb, {
+    chatId: "-2001", replyToMessageId: null, messageThreadId: 702
+  }), "channel:-1001:56");
+  assert.equal(rootDb.calls.length, 1);
+
+  const nestedDb = makeDb([null, { thread_key: "channel:-1001:56" }]);
+  assert.equal(await resolveDiscussionThreadLink(nestedDb, {
+    chatId: "-2001", replyToMessageId: 703
+  }), "channel:-1001:56");
+  assert.match(nestedDb.calls[1].sql, /FROM messages/u);
+
+  const threadMessageDb = makeDb([null, { thread_key: "channel:-1001:59" }]);
+  assert.equal(await resolveDiscussionThreadLink(threadMessageDb, {
+    chatId: "-2001", messageThreadId: 704
+  }), "channel:-1001:59");
+  assert.match(threadMessageDb.calls[1].sql, /FROM messages/u);
+
+  const anonymousDb = makeDb([], [{ thread_key: "channel:-1001:57" }]);
+  assert.equal(await resolveDiscussionThreadLink(anonymousDb, {
+    chatId: "-2001", senderChatId: "-1001"
+  }), "channel:-1001:57");
+  assert.match(anonymousDb.calls[0].sql, /channel_id = \?/u);
+
+  const ambiguousDb = makeDb([], [
+    { thread_key: "channel:-1001:57" },
+    { thread_key: "channel:-1001:58" }
+  ]);
+  assert.equal(await resolveDiscussionThreadLink(ambiguousDb, {
+    chatId: "-2001", senderChatId: "-1001"
+  }), null);
+});
 test("replies directly to a user comment while preserving auxiliary-event targets", () => {
   assert.equal(telegramReplyTargetMessageId({
     messageId: 1371,
