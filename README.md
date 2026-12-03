@@ -6,7 +6,7 @@ Telegram AI assistant: Groq powers automatic replies, while ChatGPT remains avai
 
 1. The live Telegram runtime is Cloudflare Worker `aifriend-runtime` with a Telegram webhook, Cloudflare Queue, one Durable Object per chat or event actor, and EU-jurisdiction D1.
 2. The webhook subscribes to all currently supported Telegram Bot API update types. Message events include private messages, group messages, channel posts and edits, Business messages, and guest messages. Other updates include reactions, callbacks, inline/widget queries, membership changes, boosts, polls, and payment notifications.
-3. Groq generates automatic replies. Channel posts receive new channel posts as replies; group messages are considered even without a direct mention. Bot-authored outgoing messages are identified to prevent reply loops.
+3. Groq generates automatic replies. New channel posts are processed through Telegram's automatic forward into the linked discussion group; Layla replies to that discussion-root message, so Telegram displays the response as a comment under the publication. Direct channel updates are context-only and never receive a standalone channel post from the bot. Group messages are considered even without a direct mention. Bot-authored outgoing messages are identified to prevent reply loops.
 4. ChatGPT remains available for manual advanced reasoning, full visual analysis, reviewing Groq responses, and explicitly requested manual operations.
 5. GitHub Actions is used for CI and manual administration. The legacy `getUpdates` collector must not run while the Telegram webhook is active.
 
