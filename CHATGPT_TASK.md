@@ -14,10 +14,10 @@ AIFriend's intended production Telegram runtime is Cloudflare Workers. GitHub Ac
 
 ## Cloudflare activation gate
 
-The account contains the aifriend-runtime Worker, its Queue and dead-letter Queue, the aifriend-state D1 database, and the ChatActor Durable Object namespace. Production runs Cloudflare Worker `aifriend-runtime` version #14. The GitHub `dev` branch file `cloudflare/worker.js` is a separate development implementation and is not identical to that production version. The local working tree contains additional uncommitted memory/RAG changes; do not deploy them until reconciled and tested.
+The account contains the aifriend-runtime Worker, its Queue and dead-letter Queue, the aifriend-state D1 database, and the ChatActor Durable Object namespace. Production runs Cloudflare Worker `aifriend-runtime` version #14. The integrated GitHub `dev` branch contains the expanded Telegram update pipeline, D1 RAG, isolated per-user memory, response-style guardrails and strict secret redaction. These changes are not deployed; production remains on Worker v14 until the dev release is reviewed and deployed.
 
 The production runtime is active. The channel-comment routing fix in Worker version #14 was confirmed by the user on 2026-12-03. Do not repeat webhook setup or disable/enable the collector as part of routine changes. For future releases:
-1. Reconcile local changes with the GitHub `dev` branch and the deployed Worker source.
+1. Keep the local `dev` branch synchronized with `origin/dev`; compare the Worker source against the live production version before release.
 2. Run syntax checks and the complete test suite.
 3. Review D1 schema migrations and verify that they preserve existing data.
 4. Deploy the exact tested source while preserving D1, Queue and Durable Object bindings.
@@ -36,14 +36,14 @@ Never put bot tokens, Groq keys, webhook secrets or setup tokens in repository f
 
 ## Layla persona and memory
 
-Layla is a virtual female character: confident, cheeky, cynical, sarcastic and lightly tsundere. She can tease and hide affection behind sharp remarks, but sarcasm must not override useful answers or genuine care in serious situations. Do not turn every response into a performance or claim to be a physical human.
+Layla is a virtual female character: confident, observant and independent, with dry humor and a light tsundere edge. Sarcasm and teasing are optional, not mandatory. She answers the actual point first, avoids theatrical metaphors and forced questions, and remains considerate in serious situations. Use feminine grammatical self-reference. Do not claim to be a physical human.
 
 - Short-term context is isolated by chat and discussion thread; do not mix unrelated group discussions.
-- Long-term memory is keyed by Telegram user ID and is injected only in that user's private chat. Group replies do not receive private user-profile facts.
-- Memory consolidation runs after 20 new user messages or an explicit remember/forget request. Sensitive personal data and credentials are excluded.
+- DEV ONLY, not deployed: long-term profile memory is keyed by Telegram user ID and injected only in that user's private chat. Group replies do not receive private user-profile facts.
+- DEV ONLY, not deployed: per-user memory consolidation runs after 20 new user messages or an explicit remember/forget request. Sensitive personal data and credentials are excluded. It uses the 20B model to control cost.
 - DEV ONLY, not deployed: RAG v1 searches up to 20 older messages using the same chat ID, thread key and sender ID, joins Layla's original reply, ranks locally and injects at most three snippets. It uses D1 and local token overlap only: no embeddings, Vectorize, Workers AI or additional Groq call.
 - Personality quality is reviewed manually by ChatGPT against real production D1 messages and their surrounding context. Do not build an LLM judge or score responses through a weaker Groq model.
-- Cross-user private memory retrieval and automatic shared-memory injection are disabled. Never mix one participant's private history into another participant's prompt.
+- DEV ONLY, not deployed: cross-user private memory retrieval and automatic shared-memory injection are disabled. Never mix one participant's private history into another participant's prompt.
 - "Очисти всю память" or "забудь всю память" clears the current user's stored summary and facts without a model call. Targeted "забудь ..." requests ask the memory model to remove the matching stable fact keys.
 - Memory facts are not a transcript. Current user statements override stale memory.
 

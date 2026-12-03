@@ -6,16 +6,17 @@ Telegram AI assistant with Layla as its automatic persona. The intended producti
 
 1. Telegram delivers updates to the Cloudflare Worker through a webhook. The Worker validates Telegram's secret header and writes an idempotent inbox record to D1.
 2. Cloudflare Queue buffers updates. A Durable Object serializes processing per Telegram chat, preventing concurrent replies inside the same conversation.
-3. D1 stores the full chat history, inbox/outbox state, per-thread summaries and per-user profiles keyed by Telegram user ID. One Layla identity spans all chats, but private profile data is isolated by user and injected only in that user's private chat.
-4. Groq handles normal text, vision, audio transcription, audio translation, short supported-language speech output, and on-demand tool use. The exact model route is described below.
-5. GitHub Actions is not the always-on Telegram server. It runs tests, deploys reviewed Worker changes, and performs explicitly requested one-shot administrative or manual-reply operations.
-6. ChatGPT remains available in this session for advanced analysis and manual replies. It is not called through an OpenAI API key and is not an automatic fallback for Groq failures.
+3. D1 stores the full chat history, inbox/outbox state, channel-to-discussion links and memory state. Private profile memory is keyed by Telegram user ID and is injected only in that user's private chat.
+4. The development Worker handles messages, linked channel discussion forwards, channel edits, reactions, callbacks, Business updates and supported auxiliary events. Production v14 handles the tested message/discussion path. Direct channel posts never produce standalone replies; automatic forwards in linked discussion groups are the reply roots.
+5. Groq handles normal text, vision, audio transcription, audio translation, short supported-language speech output, and on-demand tool use. The exact model route is described below.
+6. GitHub Actions is not the always-on Telegram server. It runs tests, deploys reviewed Worker changes, and performs explicitly requested one-shot administrative or manual-reply operations.
+7. ChatGPT remains available in this session for advanced analysis and manual replies. It is not called through an OpenAI API key and is not an automatic fallback for Groq failures.
 
 Telegram webhook delivery and getUpdates polling are mutually exclusive. Once the webhook is verified, the legacy Actions collector must not be run.
 
 ## Model and capability routing
 
-- Routine text: openai/gpt-oss-120b, with automatic fallback to openai/gpt-oss-20b. Memory consolidation uses the fallback model to control cost.
+- Routine text: openai/gpt-oss-120b, with automatic fallback to openai/gpt-oss-20b. Development per-user memory consolidation uses 20B to control cost; production v14 uses the normal text route for legacy memory consolidation.
 - Images: qwen/qwen3.8-27b through GROQ_VISION_MODEL. It is currently a preview model, so keep its use limited to actual image inputs.
 - Normal speech recognition: whisper-large-v3-turbo through GROQ_STT_MODEL.
 - Audio-to-English translation: whisper-large-v3 through the Groq audio/translations endpoint, only when the audio caption contains /translate or asks to translate into English.
@@ -39,9 +40,10 @@ See docs/cloudflare-runtime.md for deployed resources and bindings. See docs/lay
 
 ## Required Telegram setup
 
-- Create a bot with @BotFather and store its token as Actions secret TELEGRAM_BOT_TOKEN.
-- Add the bot to each target channel as an administrator with permission to post messages.
-- Link a discussion group to each channel and add the bot there as an administrator.
+- Create a bot with @BotFather and store its token as the Cloudflare Worker secret `TELEGRAM_BOT_TOKEN`. An Actions secret is needed only for legacy one-shot workflows.
+
+- Link a discussion group to each channel and add the bot to that group as an administrator with permission to send messages.
+- The Worker replies inside the discussion group. It does not need permission to publish standalone messages in the broadcast channel.
 - A bot that is an administrator in the linked discussion group receives ordinary group messages (except messages from other bots), even with privacy mode enabled. Disabling privacy mode is only an alternative when the bot is not an administrator but still needs to read all group messages.
 - A user must open the bot and send /start before the bot can send them private replies.
 
@@ -65,9 +67,9 @@ Telegram Bot API does not expose a method for listing or reading old chat histor
 - Allow GitHub Actions to create and push commits in AIFriend.
 - Create a fine-grained personal access token for vanya890/AgentSharedMemory only, with Contents: Read and write permission.
 - Add it to AIFriend repository secrets as AGENT_SHARED_MEMORY_TOKEN.
-- Add TELEGRAM_BOT_TOKEN as an Actions secret.
-- Store `GROQ_API_KEY` as a repository Actions secret to enable Groq automatic replies. Never put the key in source files, Issues, workflow inputs, or logs.
-- Optional Actions variables: GROQ_MODEL defaults to openai/gpt-oss-20b, GROQ_VISION_MODEL defaults to qwen/qwen3.8-27b, GROQ_STT_MODEL defaults to whisper-large-v3-turbo, and GROQ_STT_TRANSLATION_MODEL defaults to whisper-large-v3 for explicit audio-to-English translation.
+- Add TELEGRAM_BOT_TOKEN as an Actions secret only if the legacy one-shot manual-reply workflow is used; production uses the Cloudflare Worker secret.
+- Production Cloudflare secrets are configured in the Worker: `TELEGRAM_BOT_TOKEN`, `GROQ_API_KEY` and `TELEGRAM_WEBHOOK_SECRET`. Do not duplicate them in GitHub Actions unless a specific legacy one-shot workflow requires them.
+- The Worker uses openai/gpt-oss-120b for normal text by default and falls back to openai/gpt-oss-20b only if the primary model fails. Optional Worker variables can override GROQ_MODEL, GROQ_VISION_MODEL, GROQ_STT_MODEL and GROQ_STT_TRANSLATION_MODEL.
 - Speech synthesis can be disabled with GROQ_TTS_ENABLED=false. English and Saudi Arabic use language-specific GROQ_TTS_ENGLISH_MODEL / GROQ_TTS_ENGLISH_VOICE or GROQ_TTS_ARABIC_MODEL / GROQ_TTS_ARABIC_VOICE settings; Russian is transcribed but remains text-only because Orpheus does not support Russian.
 - On-demand tools: /search or explicit up-to-date web-search requests use groq/compound-mini; /research uses groq/compound for multi-step research. /calc and explicit complex calculations also use Compound, which can select Web Search, Visit Website, Code Execution or Wolfram Alpha. These routes are not used for ordinary chat.
 
@@ -78,7 +80,7 @@ The shared-memory token is used only by checkout/push operations against the pri
 - Private runtime repository: vanya890/AgentSharedMemory.
 - Runtime branch: aifriend-runtime.
 - Per-chat context: temporary/aifriend/chats/<chat_id>.json.
-- Each chat retains a 500-message working buffer for rolling Summary generation; the model receives the latest 25 verbatim messages plus a Summary of older history. Pending updates remain separately bounded.
+- The legacy AgentSharedMemory collector retains a 500-message working buffer. The live production Worker v14 currently supplies 12 recent messages. The development Worker expands this to 25 recent messages plus a per-thread Summary of older history.
 - ChatGPT image descriptions are stored separately under temporary/aifriend/media-memory/<chat_id>.json. This avoids write conflicts between the Telegram worker and ChatGPT.
 - ChatGPT-owned outgoing commands: temporary/aifriend/commands/<command_id>.json.
 - Confirmed sends: temporary/aifriend/commands/sent/<command_id>.json.
@@ -88,14 +90,14 @@ The shared-memory token is used only by checkout/push operations against the pri
 
 Private messages, linked discussion-group message bodies, sender metadata, file IDs, and bot replies are never written to the public data/state.json or to public command Issues. The current public snapshot and legacy Issue #1 were redacted, but earlier Git commits may still contain previously committed test messages; editing the current snapshot does not rewrite public Git history.
 
-## Telegram message bodies and diagnostics
+## Legacy GitHub Actions message diagnostics
 
 - Incoming text is stored exactly as received in the private per-chat context. Captions are stored as the message body with `text_source: "caption"`; Telegram formatting entities are retained separately.
 - Messages without a text body are not assigned invented placeholder text. Their `content_type` records the Telegram media or service-message type, and `text` is `null`.
 - The one-shot collector reports aggregate content diagnostics (update types, content types, and counts of text/caption/body-less messages). These diagnostics intentionally omit message text, chat IDs, usernames, and file IDs.
 - A diagnostic count of body-less messages means Telegram delivered a media/service update without a text or caption. It does not prove that a separate text comment was delivered; compare the test comment with the incoming update count and Telegram-side delivery conditions.
 
-## Images and videos
+## Legacy GitHub Actions image and video processing
 
 - Telegram photos and image documents (JPEG, PNG, GIF, WebP) are downloaded up to 8 MiB.
 - Telegram videos, video notes, animations, and video documents (MP4, WebM, MOV, MKV) are downloaded up to 20 MiB.
@@ -107,20 +109,21 @@ Private messages, linked discussion-group message bodies, sender metadata, file 
 
 ## Cloudflare runtime
 
-The event-driven Telegram runtime runs on Cloudflare Workers, Queues, Durable Objects and EU-jurisdiction D1. See [`docs/cloudflare-runtime.md`](docs/cloudflare-runtime.md) for deployed resources, bindings, current release status and the production/development source split. The production Worker is active at version #14; channel-comment routing was confirmed by the user on 2026-12-03. Local uncommitted memory/RAG changes are not deployed and must pass tests before rollout.
+The event-driven Telegram runtime runs on Cloudflare Workers, Queues, Durable Objects and EU-jurisdiction D1. See [`docs/cloudflare-runtime.md`](docs/cloudflare-runtime.md) for deployed resources, bindings and release status. Production is Worker v14. The integrated development branch now contains D1 RAG, isolated per-user memory, response-style guardrails, strict secret redaction and expanded Telegram update handling; these changes remain undeployed until the reviewed dev release is deployed.
 
 ## Voice, speech and Layla
 
-AIFriend's automatic assistant persona is **Layla**: confident, cheeky, cynical, sarcastic and lightly tsundere, while remaining considerate when a person needs real help.
+AIFriend's automatic assistant persona is **Layla**: confident, observant and independent, with dry humor and a light tsundere edge. Sarcasm is optional, not a mandatory ingredient in every reply.
 
 - Telegram voice messages, audio messages and audio documents are downloaded to the runner's temporary media directory and transcribed through Groq Speech-to-Text.
 - Default STT model: `whisper-large-v3-turbo`. Override with Actions variable `GROQ_STT_MODEL`.
-- Text-only messages use `openai/gpt-oss-20b` by default; set `GROQ_MODEL=openai/gpt-oss-120b` when you prefer the larger model. Events with available images use `qwen/qwen3.8-27b`. Audio is transcribed first with `whisper-large-v3-turbo`, then routed to the text model unless it also contains images.
+- Text-only messages use `openai/gpt-oss-120b` by default, with `openai/gpt-oss-20b` only as a failure fallback. Events with available images use `qwen/qwen3.8-27b`. Audio is transcribed first with `whisper-large-v3-turbo`, then routed to the text model unless it also contains images.
 - Groq Orpheus TTS currently supports English and Saudi Arabic only, and accepts at most 200 characters per request. A voice reply is attempted for incoming voice messages only when the detected language is supported and the answer fits. Russian voice input is transcribed, but its response remains text because Groq Orpheus does not support Russian.
-- Orpheus returns WAV. The worker converts it to MP3 using FFmpeg; Telegram accepts MP3 for voice messages. If synthesis fails or hits a quota, the normal text reply is still sent.
-- Long-term user memory is keyed globally by Telegram `user_id`, so Layla recognizes the same person across private chats and groups. Her shared memory also learns non-secret facts from other chats; those facts are internal context and must never be revealed or confirmed to other users. Thread summaries remain scoped to a single chat/thread.
-- Strict secrets (passwords, tokens, API keys, cookies, OTPs, private keys, recovery phrases and payment data) are redacted before text updates are queued or archived, and are excluded from memory and summaries. Voice audio still passes through STT before its transcript can be redacted.
-- Per-user memory is consolidated after 20 new messages across that user's chats. Older thread history is summarized in batches of 20 while the newest 25 messages remain verbatim. Shared cross-user memory is maintained separately and is never intended for disclosure.
+- The Cloudflare Worker sends Orpheus WAV output as an audio document; it does not run FFmpeg. If synthesis fails or hits a quota, the normal text reply is still sent.
+- Development per-user memory is keyed by Telegram `user_id` and injected only in that user's private chat. Cross-user memory retrieval and shared participant memory are disabled.
+- Strict secret redaction before Queue/D1 storage is part of the development Worker and is not present in production v14. Voice audio still passes through STT before the resulting transcript can be redacted.
+- Development RAG searches at most 20 older messages from the same chat, thread and sender, then injects at most three locally ranked snippets. It uses D1 only: no embeddings, Vectorize, Workers AI or extra Groq request for retrieval.
+- Development thread summaries are scoped to one chat/thread; the latest 25 messages remain verbatim and older history is summarized in batches of 20. Per-user profile consolidation runs after 20 new messages.
 - The rolling short-term context remains separate from long-term memory. Chat history is never mixed between private chats or unrelated discussion threads.
 
 ## Private command queue and delivery safety
