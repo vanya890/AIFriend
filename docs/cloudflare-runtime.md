@@ -76,7 +76,7 @@ After any deliberate webhook recovery, delete \`ADMIN_SETUP_TOKEN\` from Worker 
 
 ## Runtime behavior
 
-Production Worker `aifriend-runtime` version **#16** is active. The deployed source is the same `cloudflare/worker.js` committed to GitHub `main` and `dev`. The upload replaced script content only; existing bindings, compatibility date/flags, D1 database, Queue and Durable Object namespace were preserved.
+Production Worker `aifriend-runtime` version **#17** is active. The deployed source is the same `cloudflare/worker.js` committed to GitHub `main` and `dev`. The upload replaced script content only; existing bindings, compatibility date/flags, D1 database, Queue and Durable Object namespace were preserved.
 
 - Webhook validates Telegram's `X-Telegram-Bot-Api-Secret-Token` header before queuing data.
 - Direct `channel_post` and `edited_channel_post` updates are context-only. The automatic forward into the linked discussion group is processed as the post's root; Layla replies to that root inside the discussion group, so Telegram renders the answer as a comment rather than a standalone channel post.
@@ -87,20 +87,23 @@ Production Worker `aifriend-runtime` version **#16** is active. The deployed sou
 - RAG retrieves at most 20 older messages from the same chat, thread and sender, joins Layla's original reply, ranks locally and injects at most three relevant snippets. It uses indexed D1 queries only: no embeddings, Vectorize, Workers AI or additional Groq request for retrieval.
 - Cross-user memory retrieval and shared participant memory are disabled. One participant's private history is never loaded into another participant's prompt.
 - Strict secrets (passwords, API keys, tokens, cookies, OTPs, private keys, seed/recovery phrases and payment data) are redacted before updates enter the Queue and before transcripts/replies are stored. Voice audio still passes through STT before the resulting transcript is redacted.
-- Routine text uses `openai/gpt-oss-120b` with `openai/gpt-oss-20b` as the failure fallback. Per-user memory consolidation uses 20B directly to control cost. Images use `qwen/qwen3.8-27b`; voice messages use `whisper-large-v3-turbo`.
-- Ordinary replies have a dynamic token budget: short messages receive a small budget, while explicit research/calculation requests retain a larger one. Exact one-word channel test posts are ignored before a Groq request.
+- Routine text uses `openai/gpt-oss-120b` with `openai/gpt-oss-20b` as the failure fallback. Per-user memory consolidation uses 20B directly to control cost. Images and extracted video frames use `qwen/qwen3.8-27b`; voice and extracted video audio use `whisper-large-v3-turbo`.
+- Ordinary replies have a dynamic token budget: short messages receive a small budget, while explicit research/calculation requests retain a larger one. Channel publication roots are not filtered by short or test-like captions. A channel `NO_REPLY` result triggers one focused retry and then a safe fallback comment.
 - Layla's prompt favors concise, context-specific replies. Dry humor is optional, metaphors are not stacked, forced follow-up questions are discouraged, and feminine grammatical self-reference is required.
 - Groq Speech-to-Text uses `whisper-large-v3-turbo` for normal voice messages. Add the caption `/translate` or “Переведи на английский” to use the `audio/translations` endpoint with `whisper-large-v3`.
 - Groq Orpheus TTS supports English and Saudi Arabic only and accepts up to 200 characters. It returns WAV; the Worker sends it as a clearly labelled audio document. Russian voice messages are transcribed, but responses remain text.
-- Videos are identified and stored as context metadata; the Worker does not extract video frames. Layla must not claim to have watched a video.
+- Channel photos are downloaded and passed to Groq Vision. Audio posts and audio documents are transcribed with Groq Whisper before comment generation.
+- Videos up to Telegram Bot API's 20 MiB download ceiling are processed with the Cloudflare `MEDIA` binding. The Worker extracts up to three representative JPEG frames and up to the first 60 seconds of the audio track. Groq Vision receives the frames and Whisper receives the extracted audio; both results are combined with the publication caption.
+- If video extraction fails, the Worker falls back to the Telegram thumbnail and caption when available. It must not claim to have inspected unavailable frames or audio.
+- The `MEDIA` binding is currently in Cloudflare's public beta; Cloudflare documents binding transformations as unbilled during beta. Re-check billing before beta status changes.
 - Uncertain Telegram send results are marked `delivery_unknown` and are not blindly retried.
 - Queue consumer retries failed dispatches and sends exhausted messages to `aifriend-dead-letter`.
 
-The Worker upload succeeded and Cloudflare reports version #16 at 100% deployment. No Telegram update has yet exercised the new version end-to-end; a fresh user message and linked-channel post/comment test is still required.
+Worker v17 deployment status and real Telegram media tests are recorded in the release report below.
 
 ## Telegram update support
 
-Worker v16 code supports the update types listed in `TELEGRAM_ALLOWED_UPDATES`, including channel posts/edits, ordinary and Business messages, guest messages, reactions, callbacks, inline/widget queries, membership and join-request changes, boosts, polls, payment updates, subscriptions and bot-management events.
+Worker v17 code supports the update types listed in `TELEGRAM_ALLOWED_UPDATES`, including channel posts/edits, ordinary and Business messages, guest messages, reactions, callbacks, inline/widget queries, membership and join-request changes, boosts, polls, payment updates, subscriptions and bot-management events.
 
 - The active Telegram webhook subscription was deliberately left unchanged during this deployment. Only update types already subscribed by Telegram will arrive; auxiliary update types require a deliberate webhook re-registration.
 - Direct `channel_post` and `edited_channel_post` updates are stored as context-only and never trigger a standalone bot post in the broadcast channel.
@@ -163,3 +166,16 @@ Grouped by purpose:
 - Legacy worker, ingestion and manual-operation work: `cleanup/unify-one-shot-workers`, `docs/aifriend-single-control-issue`, `fix/anonymous-discussion-authors`, `fix/channel-comments-without-thread-id`, `fix/comment-ingestion-reliability`, `fix/private-telegram-send-diagnostics`, `restore/request-only-workers`
 
 The relevant discussion-thread logic from the current `src/threads.js` was adapted into Cloudflare Worker v16: nested replies inherit the stored parent thread, and anonymous channel-authored messages without thread metadata are mapped only when exactly one known post can match. Ambiguous cases remain unlinked. No unique branch work was discarded.
+
+
+## Worker v17: channel comments and multimodal publication analysis (2026-12-03)
+
+- Every automatic channel forward in the linked discussion group enters comment generation. Short captions and captions such as `Тест` are no longer discarded by a pre-generation filter.
+- Channel prompts explicitly require a concise comment. If Groq returns `NO_REPLY`, the Worker retries once with a focused instruction; if it still refuses, a truthful fallback comment is sent instead of silently ignoring the post.
+- Image downloads and audio transcription failures are handled without dropping the publication. The caption and known media type remain available to comment generation.
+- The Worker has a Cloudflare `MEDIA` binding. For videos within Telegram Bot API's 20 MiB download ceiling, it requests up to three representative JPEG frames (at roughly 0%, 33% and 66% of duration) and extracts up to 60 seconds of audio. Frames are passed to Groq Vision; extracted audio is transcribed with Groq Whisper. The caption, transcript and frames are combined in one comment-generation context.
+- When frame extraction fails, the Worker falls back to Telegram's thumbnail if present. It never tells Layla to claim that she watched frames that were not actually extracted. Audio extraction/transcription failure does not suppress the comment.
+- The `MEDIA` binding is documented by Cloudflare as public open beta, with binding operations unbilled during beta. This is a temporary pricing condition, not a permanent free-tier guarantee. Re-check the current terms before beta ends; no paid Cloudflare service was added.
+- Telegram Bot API `getFile` currently limits bot downloads to 20 MiB. Longer or larger videos therefore remain unsupported by this path unless Telegram's Bot API limits or the transport architecture change.
+
+Validation before release: `npm run check` and `npm test` must pass. End-to-end production tests must include text, photo, audio document/voice, and a video with an audible track; verify the reply is attached to the linked discussion root and inspect D1 inbox/outbox delivery status.

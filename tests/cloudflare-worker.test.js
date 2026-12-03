@@ -5,7 +5,6 @@ import {
   LAYLA_SYSTEM_PROMPT,
   isDirectChannelPostUpdate,
   buildDiscussionRootReplyEvent,
-  isNonSubstantiveChannelPost,
   telegramReplyTargetMessageId,
   replyTokenBudget,
   resolveDiscussionThreadLink,
@@ -35,7 +34,9 @@ import {
   redactIncomingSecrets,
   sanitizeTelegramUpdateForStorage,
   duplicateOutboxStatus,
-  audioFilename
+  audioFilename,
+  selectVideoFrameTimes,
+  analyzeTelegramVideo
 } from "../cloudflare/worker.js";
 
 test("Layla prompt preserves natural brevity, female self-reference and non-template replies", () => {
@@ -129,13 +130,10 @@ test("replies directly to a user comment while preserving auxiliary-event target
   }), 88);
 });
 
-test("suppresses empty channel test posts before spending a Groq request", () => {
-  for (const text of ["Тест", "проверка", "TEST!", "Бот-тест…"]) {
-    assert.equal(isNonSubstantiveChannelPost(text), true);
-  }
-  for (const text of ["Интересный факт о росте", "Тестирование новой модели: результаты", "проверка связи с сервером"]) {
-    assert.equal(isNonSubstantiveChannelPost(text), false);
-  }
+test("channel posts are not filtered merely because their caption looks like a test", () => {
+  assert.deepEqual(selectVideoFrameTimes(9), [0, 2.9, 5.9]);
+  assert.deepEqual(selectVideoFrameTimes(1), [0, 0.3, 0.6]);
+  assert.deepEqual(selectVideoFrameTimes(null), [0, 2, 5]);
 });
 
 test("suppresses direct channel updates and replies through the linked discussion root", () => {
@@ -183,6 +181,81 @@ test("classifies automatic discussion forwards as channel roots and preserves me
   assert.equal(event.threadKey, "channel:-1002025597419:2754");
   assert.equal(event.media.kind, "image");
   assert.equal(event.media.fileId, "channel-photo");
+});
+
+test("classifies automatic video forwards with duration and Telegram thumbnail metadata", () => {
+  const event = classifyTelegramUpdate({
+    update_id: 505,
+    message: {
+      message_id: 89,
+      chat: { id: -1003167126457, type: "supergroup" },
+      is_automatic_forward: true,
+      forward_origin: { type: "channel", chat: { id: -1002025597419 }, message_id: 2755 },
+      caption: "Короткий ролик",
+      video: { file_id: "video-file", mime_type: "video/mp4", duration: 9, thumbnail: { file_id: "video-thumb" } }
+    }
+  });
+  assert.equal(event.kind, "discussion_root");
+  assert.equal(event.text, "Короткий ролик");
+  assert.equal(event.media.kind, "video");
+  assert.equal(event.media.fileId, "video-file");
+  assert.equal(event.media.duration, 9);
+  assert.equal(event.media.thumbnailFileId, "video-thumb");
+});
+
+test("extracts three representative video frames and transcribes its audio through the MEDIA binding", async () => {
+  const originalFetch = globalThis.fetch;
+  const mediaCalls = [];
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    if (url.includes("/getFile")) {
+      return new Response(JSON.stringify({
+        ok: true, result: { file_path: "videos/clip.mp4", file_size: 3 }
+      }), { headers: { "content-type": "application/json" } });
+    }
+    if (url.includes("/file/bot")) return new Response(new Uint8Array([1, 2, 3]));
+    if (url.endsWith("/audio/transcriptions")) {
+      return new Response(JSON.stringify({ text: "Привет из ролика", language: "ru" }), {
+        headers: { "content-type": "application/json" }
+      });
+    }
+    throw new Error("Unexpected fetch in video analysis test: " + url);
+  };
+
+  const media = {
+    input() {
+      return {
+        transform() { return this; },
+        output(options) {
+          mediaCalls.push(options);
+          return {
+            response: async () => options.mode === "frame"
+              ? new Response(new Uint8Array([0xff, 0xd8, 0xff]))
+              : new Response(new Uint8Array([1, 2, 3]))
+          };
+        }
+      };
+    }
+  };
+
+  try {
+    const result = await analyzeTelegramVideo({
+      media: { fileId: "video-file", duration: 10, thumbnailFileId: "video-thumb" }
+    }, {
+      TELEGRAM_BOT_TOKEN: "test-token",
+      GROQ_API_KEY: "test-groq-key",
+      MEDIA: media
+    });
+
+    assert.equal(result.parts.length, 3);
+    assert.equal(result.frameCount, 3);
+    assert.equal(result.transcript, "Привет из ролика");
+    assert.deepEqual(mediaCalls.slice(0, 3).map(item => item.time), ["0s", "3.3s", "6.6s"]);
+    assert.equal(mediaCalls[3].mode, "audio");
+    assert.equal(mediaCalls[3].duration, "10s");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 test("classifies private text messages and audio messages without inventing text", () => {

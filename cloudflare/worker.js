@@ -24,6 +24,9 @@ const MAX_CONTEXT_MESSAGES = 25;
 const MAX_CONTEXT_CHARS = 1200;
 const MAX_AUDIO_BYTES = 20 * 1024 * 1024;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+const MAX_VIDEO_BYTES = 20 * 1024 * 1024;
+const MAX_VIDEO_AUDIO_SECONDS = 60;
+const MAX_VIDEO_FRAMES = 3;
 const MAX_TTS_CHARS = 200;
 const MAX_MEMORY_FACTS = 60;
 const MEMORY_CONSOLIDATION_INTERVAL = 20;
@@ -41,7 +44,7 @@ export const LAYLA_SYSTEM_PROMPT = [
   "Говори естественно, по умолчанию по-русски. Не используй канцелярит, шаблонные приветствия и не повторяй вопрос.",
   "Короткие сообщения обычно заслуживают короткого ответа. Не нагромождай несколько метафор, шуток и риторических вопросов в одной реплике; не заканчивай каждый ответ вопросом.",
   "Говоря о себе, используй женские грамматические формы. Не называй себя «запрограммированной дивой» и не обсуждай свою искусственность, если собеседник прямо об этом не спросил.",
-  "В связанной ветке обсуждения канала можешь дать короткую содержательную реакцию на саму публикацию. Опирайся на конкретное содержание, а не на универсальные фразы. Реагируй только если есть что сказать; пропускай тестовые, пустые, служебные и бессодержательные записи.",
+  "В связанной ветке обсуждения канала оставляй короткую содержательную реакцию на саму публикацию. Опирайся на конкретное содержание, а не на универсальные фразы. Не выдумывай содержание медиа, если оно недоступно.",
   "В личных чатах можешь быть смелее. В обычных группах не вмешивайся без прямого обращения, вопроса или явного ожидания ответа. Это правило не отменяет короткую реакцию на публикацию в связанной ветке канала.",
   "Учитывай Summary только текущего чата или ветки. Долговременный профиль относится к тому же Telegram user ID и используется только в личном чате с ним. В группах не подмешивай личную память участников.",
   "Не выдумывай факты, воспоминания, биографию или то, что ты якобы сделала. Транскрипция речи может быть ошибочной; при неоднозначности уточняй.",
@@ -145,14 +148,18 @@ function mediaFromMessage(message) {
     if (/^audio\/(ogg|mpeg|mp4|wav|x-wav|flac|webm|aac|x-m4a)$/u.test(mime)) {
       return { kind: "audio", fileId: message.document.file_id, mimeType: mime, duration: message.document.duration || null };
     }
-    if (/^video\//u.test(mime)) return { kind: "video", fileId: message.document.file_id, mimeType: mime };
+    if (/^video\//u.test(mime)) return { kind: "video", fileId: message.document.file_id, mimeType: mime, duration: message.document.duration || null, thumbnailFileId: message.document.thumbnail?.file_id || null };
   }
   for (const [field, fallback] of [["voice", "audio/ogg"], ["audio", "audio/mpeg"]]) {
     const item = message[field];
     if (item?.file_id) return { kind: "audio", fileId: item.file_id, mimeType: item.mime_type || fallback, duration: item.duration || null };
   }
   for (const field of ["video", "video_note", "animation"]) {
-    if (message[field]?.file_id) return { kind: "video", fileId: message[field].file_id, mimeType: message[field].mime_type || "video/mp4" };
+    const item = message[field];
+    if (item?.file_id) return {
+      kind: "video", fileId: item.file_id, mimeType: item.mime_type || "video/mp4",
+      duration: item.duration || null, thumbnailFileId: item.thumbnail?.file_id || item.thumb?.file_id || null
+    };
   }
   return null;
 }
@@ -256,7 +263,7 @@ function messageContent(message = {}) {
   const media = mediaFromMessage(message);
   if (media?.kind === "image") return "Пользователь отправил изображение.";
   if (media?.kind === "audio") return "Пользователь отправил аудиосообщение.";
-  if (media?.kind === "video") return "Пользователь отправил видео. Кадры видео не извлечены, поэтому содержание видео неизвестно.";
+  if (media?.kind === "video") return "Пользователь отправил видео.";
   if (message.animation) return "Пользователь отправил анимацию.";
   if (message.document) return "Пользователь отправил файл: " + String(message.document.file_name || message.document.mime_type || "документ");
   if (message.voice) return "Пользователь отправил голосовое сообщение.";
@@ -287,11 +294,6 @@ function messageContent(message = {}) {
 
 export function isDirectChannelPostUpdate(update) {
   return Boolean(update?.channel_post || update?.edited_channel_post);
-}
-
-export function isNonSubstantiveChannelPost(text) {
-  return /^(?:тест|проверка|test|testing|бот[ -]?тест|проверка[ -]?бота)[\s.!?…]*$/iu
-    .test(String(text || "").trim());
 }
 
 export function buildDiscussionRootReplyEvent(event) {
@@ -520,6 +522,15 @@ export function isAudioTranslationRequested(text) {
   return /(?:^\/translate(?:@\w+)?(?:\s|$)|^\/переведи(?:@\w+)?(?:\s|$)|(?:переведи|translate)\s+(?:это\s+)?(?:аудио|голосовое|voice|audio)|переведи\s+(?:это\s+)?на\s+английский|translate\s+to\s+english)/iu.test(String(text || ""));
 }
 
+export function selectVideoFrameTimes(duration) {
+  const seconds = Number(duration);
+  if (!Number.isFinite(seconds) || seconds <= 0) return [0, 2, 5];
+  const last = Math.max(0, seconds - 0.25);
+  const candidates = [0, seconds * 0.33, seconds * 0.66]
+    .map(value => Math.min(last, Math.max(0, Math.floor(value * 10) / 10)));
+  return [...new Set(candidates)].slice(0, MAX_VIDEO_FRAMES);
+}
+
 export function selectGroqAudioTask({ translateToEnglish = false, env = {} } = {}) {
   if (translateToEnglish) {
     const configuredModel = env.GROQ_STT_TRANSLATION_MODEL;
@@ -580,12 +591,11 @@ async function groqRequest(path, options, env) {
   return response;
 }
 
-async function transcribeAudio(event, env, options = {}) {
-  const bytes = await downloadTelegramFile(event.media.fileId, env, MAX_AUDIO_BYTES);
+async function transcribeAudioBytes(bytes, mimeType, env, options = {}) {
   const form = new FormData();
-  const filename = audioFilename(event.media.mimeType);
+  const filename = audioFilename(mimeType);
   if (!filename) throw new Error("Unsupported Telegram audio MIME type");
-  form.append("file", new Blob([bytes], { type: event.media.mimeType }), filename);
+  form.append("file", new Blob([bytes], { type: mimeType }), filename);
   const task = selectGroqAudioTask({ translateToEnglish: options.translateToEnglish, env });
   form.append("model", task.model);
   form.append("response_format", task.responseFormat);
@@ -604,13 +614,99 @@ async function transcribeAudio(event, env, options = {}) {
   };
 }
 
-async function imagePart(event, env) {
-  const bytes = await downloadTelegramFile(event.media.fileId, env, MAX_IMAGE_BYTES);
+async function transcribeAudio(event, env, options = {}) {
+  const bytes = await downloadTelegramFile(event.media.fileId, env, MAX_AUDIO_BYTES);
+  return transcribeAudioBytes(bytes, event.media.mimeType, env, options);
+}
+
+async function imagePartFromFile(fileId, mimeType, env) {
+  const bytes = await downloadTelegramFile(fileId, env, MAX_IMAGE_BYTES);
   return {
     type: "image_url",
-    image_url: { url: "data:" + event.media.mimeType + ";base64," + toBase64(bytes) }
+    image_url: { url: "data:" + mimeType + ";base64," + toBase64(bytes) }
   };
 }
+
+async function imagePart(event, env) {
+  return imagePartFromFile(event.media.fileId, event.media.mimeType, env);
+}
+
+export async function analyzeTelegramVideo(event, env) {
+  if (!env.MEDIA) {
+    if (event.media.thumbnailFileId) {
+      return {
+        parts: [await imagePartFromFile(event.media.thumbnailFileId, "image/jpeg", env)],
+        transcript: "", frameCount: 1, audioAvailable: false,
+        note: "Доступен только миниатюрный кадр видео; полный видеоряд не декодирован."
+      };
+    }
+    return { parts: [], transcript: "", frameCount: 0, audioAvailable: false,
+      note: "Видео получено, но обработчик извлечения кадров не подключён." };
+  }
+
+  const bytes = await downloadTelegramFile(event.media.fileId, env, MAX_VIDEO_BYTES);
+  const times = selectVideoFrameTimes(event.media.duration);
+  const parts = [];
+  for (const time of times) {
+    try {
+      const result = await env.MEDIA.input(new Response(bytes).body)
+        .transform({ width: 1280 })
+        .output({ mode: "frame", time: String(time) + "s", format: "jpg" })
+        .response();
+      if (!result.ok) throw new Error("Media frame extraction returned HTTP " + result.status);
+      const frame = await result.arrayBuffer();
+      if (frame.byteLength && frame.byteLength <= MAX_IMAGE_BYTES) {
+        parts.push({ type: "image_url", image_url: { url: "data:image/jpeg;base64," + toBase64(frame) } });
+      }
+    } catch (error) {
+      console.warn(JSON.stringify({ event: "video_frame_extraction_failed", frame_time_seconds: time, error_type: error?.name || "Error" }));
+    }
+  }
+
+  let transcript = "";
+  let audioAvailable = false;
+  try {
+    const duration = Number(event.media.duration) || MAX_VIDEO_AUDIO_SECONDS;
+    const audioDuration = Math.max(1, Math.min(MAX_VIDEO_AUDIO_SECONDS, Math.ceil(duration)));
+    const audioResponse = await env.MEDIA.input(new Response(bytes).body)
+      .output({ mode: "audio", time: "0s", duration: String(audioDuration) + "s", format: "m4a" })
+      .response();
+    if (!audioResponse.ok) throw new Error("Media audio extraction returned HTTP " + audioResponse.status);
+    const audioBytes = await audioResponse.arrayBuffer();
+    if (!audioBytes.byteLength || audioBytes.byteLength > MAX_AUDIO_BYTES) throw new Error("Extracted video audio is empty or exceeds the supported size");
+    audioAvailable = true;
+    const result = await transcribeAudioBytes(audioBytes, "audio/mp4", env);
+    transcript = redactIncomingSecrets(result.text);
+  } catch (error) {
+    console.warn(JSON.stringify({ event: "video_audio_transcription_failed", error_type: error?.name || "Error" }));
+  }
+
+  const extractedFrameCount = parts.length;
+  let usedThumbnailFallback = false;
+  if (!parts.length && event.media.thumbnailFileId) {
+    try {
+      parts.push(await imagePartFromFile(event.media.thumbnailFileId, "image/jpeg", env));
+      usedThumbnailFallback = true;
+    } catch (error) {
+      console.warn(JSON.stringify({ event: "video_thumbnail_download_failed", error_type: error?.name || "Error" }));
+    }
+  }
+
+  return {
+    parts, transcript, frameCount: extractedFrameCount, audioAvailable,
+    note: extractedFrameCount ? "Из видеозаписи извлечены репрезентативные кадры для визуального анализа."
+      : usedThumbnailFallback ? "Кадры не удалось извлечь; использована только миниатюра Telegram."
+        : "Не удалось извлечь кадры видео; не делай выводов о невидимом содержании."
+  };
+}
+
+const CHANNEL_PUBLICATION_PROMPT = [
+  "Ты сейчас комментируешь автоматический корень публикации Telegram-канала в связанной группе обсуждений.",
+  "Твоя задача — оставить комментарий к каждой публикации, содержащей текст или медиа. Для публикаций канала это правило имеет приоритет над общими указаниями о пропуске коротких, тестовых или малосодержательных сообщений.",
+  "Не отвечай NO_REPLY только потому, что пост короткий, тестовый или состоит из одного изображения, видео либо аудио. Всегда попробуй дать короткую, естественную реакцию по доступным данным.",
+  "Учитывай подпись, распознанную речь и переданные кадры видео. Не выдумывай содержание медиа, которое не удалось прочитать. Если доступен только ограниченный предпросмотр, не утверждай, что просмотрела весь ролик.",
+  "Не используй универсальную заглушку, одинаковую для разных публикаций. Комментарий должен быть привязан к конкретному доступному содержанию."
+].join("\n");
 
 export async function completeGroq(messages, model, env, options = {}) {
   const request = {
@@ -1069,32 +1165,48 @@ async function processMessageEvent(event, env) {
     return;
   }
 
-  if (event.role === "channel" && isNonSubstantiveChannelPost(event.text)) {
-    const now = new Date().toISOString();
-    await db.prepare(
-      "INSERT OR IGNORE INTO outbox (command_id, chat_id, reply_to_message_id, status, response_text, created_at, updated_at) VALUES (?, ?, ?, 'ignored', NULL, ?, ?)"
-    ).bind(commandId, event.chatId, messageId, now, now).run();
-    await db.prepare("UPDATE inbox SET status = 'ignored' WHERE update_id = ?").bind(event.updateId).run();
-    return;
-  }
-
   let transcript = "";
   let language = null;
   let translatedAudio = false;
   if (event.media?.kind === "audio") {
-    const translateToEnglish = isAudioTranslationRequested(event.text);
-    const result = await transcribeAudio(event, env, { translateToEnglish });
-    transcript = redactIncomingSecrets(result.text);
-    language = result.language;
-    translatedAudio = result.translated;
+    try {
+      const translateToEnglish = event.role !== "channel" && isAudioTranslationRequested(event.text);
+      const result = await transcribeAudio(event, env, { translateToEnglish });
+      transcript = redactIncomingSecrets(result.text);
+      language = result.language;
+      translatedAudio = result.translated;
+      event.transcript = transcript;
+    } catch (error) {
+      console.warn(JSON.stringify({ event: "audio_transcription_failed", update_type: event.updateType, error_type: error?.name || "Error" }));
+    }
+  }
+
+  const mediaParts = [];
+  let mediaAnalysisNote = "";
+  if (event.media?.kind === "image") {
+    try { mediaParts.push(await imagePart(event, env)); }
+    catch (error) {
+      mediaAnalysisNote = "Изображение получено, но не удалось загрузить его для визуального анализа.";
+      console.warn(JSON.stringify({ event: "image_download_failed", error_type: error?.name || "Error" }));
+    }
+  } else if (event.media?.kind === "video") {
+    try {
+      const analysis = await analyzeTelegramVideo(event, env);
+      mediaParts.push(...analysis.parts);
+      if (analysis.transcript) transcript = analysis.transcript;
+      mediaAnalysisNote = analysis.note;
+    } catch (error) {
+      mediaAnalysisNote = "Видео получено, но не удалось извлечь его кадры или аудиодорожку.";
+      console.warn(JSON.stringify({ event: "video_analysis_failed", error_type: error?.name || "Error" }));
+    }
+  }
+
+  if (transcript) {
     event.transcript = transcript;
     await db.prepare(
       "UPDATE messages SET audio_transcript = ? WHERE chat_id = ? AND message_id = ? AND role IN ('user','channel')"
     ).bind(transcript, event.chatId, messageId).run();
   }
-
-  const mediaParts = [];
-  if (event.media?.kind === "image") mediaParts.push(await imagePart(event, env));
   const hasText = Boolean(event.text || transcript);
   const hasUsableImage = mediaParts.length > 0;
   if (!hasText && !hasUsableImage && event.media?.kind !== "video") {
@@ -1124,7 +1236,8 @@ async function processMessageEvent(event, env) {
     const fallback = row.media_type === "video"
       ? "[Получено видео; кадры для анализа не извлечены.]"
       : row.media_type === "image" ? "[Изображение приложено.]" : "[Сообщение без текста]";
-    const body = redactIncomingSecrets(String(row.text || row.audio_transcript || fallback)).slice(0, MAX_CONTEXT_CHARS);
+    const bodyParts = [row.text, row.audio_transcript ? "Распознанная речь: " + row.audio_transcript : ""].filter(Boolean);
+    const body = redactIncomingSecrets(String(bodyParts.join("\n") || fallback)).slice(0, MAX_CONTEXT_CHARS);
     return {
       role: row.role === "assistant" ? "assistant" : "user",
       content: row.role === "assistant" ? body : "[" + String(row.sender_name || "Участник") + "]\n" + body
@@ -1135,14 +1248,16 @@ async function processMessageEvent(event, env) {
     last.content = [{ type: "text", text: last.content }, ...mediaParts];
   }
 
-  const requestText = transcript || event.text || "";
+  const requestText = [event.text, transcript ? "Распознанная речь: " + transcript : "", mediaAnalysisNote]
+    .filter(Boolean).join("\n");
   const requestMessages = [
     {
       role: "system",
       content: LAYLA_SYSTEM_PROMPT +
         userMemoryPrompt(userMemory, event.chatType, requestText) +
         conversationSummaryPrompt(threadSummary.summary) +
-        historicalContextPrompt(relevantHistory)
+        historicalContextPrompt(relevantHistory) +
+        (event.role === "channel" ? "\n" + CHANNEL_PUBLICATION_PROMPT : "")
     },
     ...conversation
   ];
@@ -1154,7 +1269,27 @@ async function processMessageEvent(event, env) {
       temperature: 0.65,
       maxCompletionTokens
     });
-  const reply = redactStrictSecrets(String(completion || "").trim());
+  let reply = redactStrictSecrets(String(completion || "").trim());
+  if (event.role === "channel" && (!reply || /^NO_REPLY[\s.!]*$/iu.test(reply))) {
+    const retryMessages = [
+      ...requestMessages,
+      { role: "user", content: "Сформулируй один короткий, конкретный комментарий к этой публикации. Не отказывайся от ответа и не используй NO_REPLY. Не добавляй фактов, которых нет в сообщении, подписи, транскрипции или кадрах." }
+    ];
+    try {
+      const retry = await completeGroq(retryMessages, model, env, { temperature: 0.45, maxCompletionTokens });
+      reply = redactStrictSecrets(String(retry || "").trim());
+    } catch (error) {
+      console.warn(JSON.stringify({ event: "channel_comment_retry_failed", error_type: error?.name || "Error" }));
+    }
+    if (!reply || /^NO_REPLY[\s.!]*$/iu.test(reply)) {
+      const mediaLabel = event.media?.kind === "video" ? "видеопубликацию"
+        : event.media?.kind === "audio" ? "аудиопубликацию"
+          : event.media?.kind === "image" ? "изображение" : "публикацию";
+      reply = mediaAnalysisNote
+        ? "Вижу " + mediaLabel + ", но содержимое медиа не удалось полностью разобрать. Не буду придумывать детали."
+        : "Публикацию увидела, но не смогла выделить конкретную мысль для комментария.";
+    }
+  }
   if (!reply || /^NO_REPLY[\s.!]*$/iu.test(reply)) {
     const now = new Date().toISOString();
     await db.prepare(
