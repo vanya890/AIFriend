@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { sanitizeTelegramUpdate } from "./message-content.js";
 
 export const DEFAULT_RAW_UPDATE_LIMIT = 500;
 
@@ -8,7 +9,7 @@ function validUpdateId(value) {
 }
 
 /**
- * Preserve the exact Telegram Update objects in the private runtime.
+ * Preserve Telegram Updates in the private runtime after strict-secret redaction.
  * This must run before extraction or the public offset is advanced.
  */
 export async function persistRawUpdates(updates, options = {}) {
@@ -39,7 +40,7 @@ export async function persistRawUpdates(updates, options = {}) {
     const record = {
       schema_version: 1,
       captured_at: new Date().toISOString(),
-      update
+      update: sanitizeTelegramUpdate(update)
     };
     await fs.writeFile(temporary, JSON.stringify(record, null, 2) + "\n", {
       encoding: "utf8",

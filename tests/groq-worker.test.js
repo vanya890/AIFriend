@@ -8,6 +8,10 @@ import {
   buildMediaParts,
   callGroq,
   transcribeAudioFile,
+  isAudioTranslationRequested,
+  isCompoundRequest,
+  isDeepCompoundRequest,
+  selectGroqModel,
   generateSpeechFile,
   SYSTEM_PROMPT,
   hasReplyToMessage,
@@ -15,7 +19,9 @@ import {
   makeGroqCommandId,
   prepareGroqCommands,
   selectRepresentativeFrameFiles,
-  selectGroqContextEntries
+  selectGroqContextEntries,
+  maybeConsolidateConversationSummary,
+  buildConversationSummaryMessages
 } from "../src/groq-worker.js";
 
 function privateEvent(overrides = {}) {
@@ -98,6 +104,52 @@ test("builds isolated chat history and attaches media only to the current event"
   assert.equal(messages[2].content[1].type, "image_url");
 });
 
+test("summarizes older thread messages while preserving the newest 25 in the live context", async () => {
+  const chat = { messages: [], summaries: {} };
+  for (let id = 1; id <= 50; id++) {
+    chat.messages.push({
+      role: id % 2 === 0 ? "assistant" : "user",
+      message_id: id,
+      update_id: id,
+      text: "Сообщение " + id,
+      sender: { display_name: "Пользователь" }
+    });
+  }
+  const event = privateEvent({
+    update_id: 50,
+    event_id: "telegram:123:50",
+    message_id: 50,
+    text: "Сообщение 50"
+  });
+  let requested;
+  const summary = await maybeConsolidateConversationSummary(event, chat, {
+    apiKey: "test-secret",
+    fetchImpl: async (_url, options) => {
+      requested = JSON.parse(options.body);
+      return {
+        ok: true,
+        async json() {
+          return { choices: [{ message: { content: JSON.stringify({
+            summary: "Ранее обсудили настройку бота и договорились об очередях."
+          }) } }] };
+        }
+      };
+    }
+  });
+
+  assert.equal(requested.model, "openai/gpt-oss-20b");
+  assert.match(requested.messages[1].content, /Сообщение 20/u);
+  assert.doesNotMatch(requested.messages[1].content, /Сообщение 21/u);
+  assert.equal(summary, "Ранее обсудили настройку бота и договорились об очередях.");
+  assert.equal(chat.summaries.private.last_message_id, 20);
+
+  const structured = buildConversationSummaryMessages("Предыстория", [
+    { role: "user", text: "Новый факт" }
+  ]);
+  assert.match(structured[1].content, /Предыстория/u);
+  assert.match(structured[1].content, /Новый факт/u);
+});
+
 test("keeps image-only current messages in the multimodal prompt", () => {
   const event = privateEvent({
     text: null,
@@ -141,6 +193,29 @@ test("calls the OpenAI-compatible Groq Chat Completions endpoint", async () => {
   assert.equal(request.url, "https://api.groq.com/openai/v1/chat/completions");
   assert.equal(request.options.headers.authorization, "Bearer test-secret");
   assert.equal(JSON.parse(request.options.body).model, "openai/gpt-oss-120b");
+  assert.equal(JSON.parse(request.options.body).temperature, 0.7);
+});
+
+test("falls back from GPT-OSS 120B to 20B when the primary model is unavailable", async () => {
+  const requestedModels = [];
+  const reply = await callGroq([{ role: "user", content: "test" }], {
+    apiKey: "test-secret",
+    fetchImpl: async (_url, options) => {
+      const model = JSON.parse(options.body).model;
+      requestedModels.push(model);
+      if (model === "openai/gpt-oss-120b") {
+        return { ok: false, status: 404, headers: { get: () => null } };
+      }
+      return {
+        ok: true,
+        async json() {
+          return { choices: [{ message: { content: "fallback reply" } }] };
+        }
+      };
+    }
+  });
+  assert.equal(reply, "fallback reply");
+  assert.deepEqual(requestedModels, ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]);
 });
 
 test("prepares a private send command and does not generate it twice", async () => {
@@ -312,6 +387,48 @@ test("uses Groq Whisper Turbo to transcribe stored Telegram voice messages", asy
   }
 });
 
+test("routes on-demand searches and calculations through Groq Compound", () => {
+  assert.equal(isCompoundRequest("/search current Groq models"), true);
+  assert.equal(isDeepCompoundRequest("/research compare several providers"), true);
+  assert.equal(selectGroqModel({ requestText: "/search current Groq models" }), "groq/compound-mini");
+  assert.equal(selectGroqModel({ requestText: "/research compare several providers" }), "groq/compound");
+  assert.equal(selectGroqModel({ requestText: "hello" }), "openai/gpt-oss-120b");
+});
+
+test("detects explicit English translation requests for audio captions", () => {
+  assert.equal(isAudioTranslationRequested("/translate"), true);
+  assert.equal(isAudioTranslationRequested("Переведи на английский"), true);
+  assert.equal(isAudioTranslationRequested("Переведи это аудио"), true);
+  assert.equal(isAudioTranslationRequested("Привет, как дела?"), false);
+});
+
+test("uses Groq audio translations endpoint only when explicitly requested", async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "aifriend-groq-translate-"));
+  try {
+    await fs.writeFile(path.join(directory, "voice.ogg"), Buffer.from("fake-ogg-audio"));
+    let request;
+    const result = await transcribeAudioFile({
+      media: { status: "available", media_type: "audio", path: "voice.ogg", mime_type: "audio/ogg" }
+    }, directory, {
+      apiKey: "test-secret",
+      translateToEnglish: true,
+      fetchImpl: async (url, options) => {
+        request = { url, options };
+        return { ok: true, async json() { return { text: "Hello from the voice message." }; } };
+      }
+    });
+    assert.equal(request.url, "https://api.groq.com/openai/v1/audio/translations");
+    assert.equal(request.options.body.get("model"), "whisper-large-v3");
+    assert.equal(request.options.body.get("language"), "en");
+    assert.equal(request.options.body.get("response_format"), "json");
+    assert.equal(result.text, "Hello from the voice message.");
+    assert.equal(result.language, "en");
+    assert.equal(result.translated, true);
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("Groq TTS is not called for Russian because Orpheus does not support it", async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "aifriend-groq-tts-"));
   try {
@@ -353,6 +470,7 @@ test("uses Groq Orpheus TTS for short English voice replies and creates Telegram
     const payload = JSON.parse(request.options.body);
     assert.equal(payload.model, "canopylabs/orpheus-v1-english");
     assert.equal(payload.voice, "autumn");
+    assert.equal(payload.input, "[sarcastic] You again? Fine, hello.");
     assert.equal(payload.response_format, "wav");
     assert.equal(result.filename, "layla-tg-502.mp3");
     await fs.access(path.join(directory, result.filename));
@@ -361,14 +479,35 @@ test("uses Groq Orpheus TTS for short English voice replies and creates Telegram
   }
 });
 
-test("uses Layla's persona and can include compact long-term memory in the prompt", () => {
-  const event = privateEvent();
+test("uses Layla's persona and injects only relevant long-term facts", () => {
+  const event = privateEvent({ text: "Расскажи о робототехнике" });
   const messages = buildGroqMessages({ messages: [event] }, event, [], {
     summary: "Собеседник предпочитает русский язык.",
-    facts: [{ key: "language", value: "Русский" }]
+    facts: [
+      { key: "language", value: "Русский" },
+      { key: "games", value: "Любит Skyrim" },
+      { key: "robotics", value: "Разрабатывает робототехнику" }
+    ]
   });
   assert.match(SYSTEM_PROMPT, /Layla/);
   assert.match(SYSTEM_PROMPT, /цундере/iu);
+  assert.match(SYSTEM_PROMPT, /женские грамматические формы/iu);
+  assert.match(SYSTEM_PROMPT, /не заканчивай каждый ответ вопросом/iu);
+  assert.match(SYSTEM_PROMPT, /короткие сообщения обычно заслуживают короткого ответа/iu);
   assert.match(messages[0].content, /Собеседник предпочитает русский язык/);
   assert.match(messages[0].content, /ДОЛГОВРЕМЕННАЯ ПАМЯТЬ/);
+  assert.match(messages[0].content, /robotics: Разрабатывает робототехнику/);
+  assert.doesNotMatch(messages[0].content, /games: Любит Skyrim/);
+
+  const groupEvent = privateEvent({
+    type: "discussion_message",
+    chat_id: -100200,
+    sender: { user_id: 42, display_name: "Пользователь" }
+  });
+  const groupMessages = buildGroqMessages({ messages: [groupEvent] }, groupEvent, [], {
+    summary: "Личная память этого участника не должна попадать в группу.",
+    facts: [{ key: "private-project", value: "Личный проект пользователя" }]
+  });
+  assert.doesNotMatch(groupMessages[0].content, /Личная память этого участника|private-project/u);
+  assert.match(SYSTEM_PROMPT, /СТРОГИЕ СЕКРЕТЫ/u);
 });

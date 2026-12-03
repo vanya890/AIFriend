@@ -27,6 +27,23 @@ test("persists the complete Telegram Update before extraction", async () => {
   }
 });
 
+test("redacts strict secrets before writing the raw update archive", async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "aifriend-raw-"));
+  try {
+    const update = {
+      update_id: 77,
+      message: { text: "token: ghp_123456789012345678901234567890AB and password: hunter2" }
+    };
+    await persistRawUpdates([update], { directory });
+    const stored = JSON.parse(await fs.readFile(path.join(directory, "77.json"), "utf8"));
+    assert.doesNotMatch(JSON.stringify(stored), /ghp_|hunter2/u);
+    assert.match(stored.update.message.text, /СТРОГИЙ СЕКРЕТ УДАЛЁН ДО СОХРАНЕНИЯ/u);
+    assert.match(update.message.text, /ghp_/u);
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("is idempotent for redelivered update IDs and preserves the first raw payload", async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "aifriend-raw-"));
   try {
