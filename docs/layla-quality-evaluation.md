@@ -1,6 +1,6 @@
 # Layla response quality evaluation
 
-> Status: manual baseline from production v14. Worker v15 added RAG, privacy safeguards and prompt improvements; v16 added nested/anonymous discussion-thread resolution; v17 adds mandatory channel comments and multimodal image/audio/video processing on 2026-12-03. A new post-deployment sample is required.
+> Status: manual baseline from production v14. Worker v15 added RAG and privacy safeguards; v16 added nested/anonymous discussion-thread resolution; v19 adds mandatory channel comments, image/audio processing and video frame/audio extraction on 2026-12-03. A fresh production sample is still required.
 
 ## Why this exists
 
@@ -14,7 +14,7 @@ The live D1 snapshot contained 38 message rows:
 - 27 channel-root messages;
 - 6 outbox records, all marked sent.
 
-Four assistant replies could be paired directly with a user message, one was paired with a channel root, and one had a reply target with no matching parent row in the available message sample. This is far too small for statistical conclusions. The unmatched parent indicates an ingestion/thread-correlation gap in the old production path; Worker v16 added parent-message fallback for nested and anonymous discussion comments. Worker v17 now requires a comment for channel roots and adds media analysis; validate against fresh production examples.
+Four assistant replies could be paired directly with a user message, one was paired with a channel root, and one had a reply target with no matching parent row in the available message sample. This is far too small for statistical conclusions. The unmatched parent indicates an ingestion/thread-correlation gap in the old production path; Worker v16 added parent-message fallback for nested and anonymous discussion comments. Worker v19 now requires a comment for channel roots and adds media analysis; validate against fresh production examples.
 
 ### Findings
 
@@ -26,7 +26,7 @@ Four assistant replies could be paired directly with a user message, one was pai
 
 No raw participant text, chat IDs or sender identifiers are stored in this report.
 
-## Deployed prompt guardrails (Worker v17)
+## Deployed prompt guardrails (Worker v19)
 
 - Match reply length to the conversational signal; short messages normally get short replies.
 - Do not stack several metaphors, jokes or rhetorical questions in one response.

@@ -27,6 +27,7 @@ const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const MAX_VIDEO_BYTES = 20 * 1024 * 1024;
 const MAX_VIDEO_AUDIO_SECONDS = 60;
 const MAX_VIDEO_FRAMES = 3;
+const MAX_VIDEO_SPRITESHEET_FRAMES = 9;
 const MAX_TTS_CHARS = 200;
 const MAX_MEMORY_FACTS = 60;
 const MEMORY_CONSOLIDATION_INTERVAL = 20;
@@ -557,16 +558,61 @@ function toBase64(buffer) {
   return btoa(binary);
 }
 
-async function telegramApi(env, method, payload) {
+async function telegramApi(env, method, payload, timeoutMs = 45_000) {
   const response = await fetch("https://api.telegram.org/bot" + env.TELEGRAM_BOT_TOKEN + "/" + method, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(45_000)
+    signal: AbortSignal.timeout(timeoutMs)
   });
   const result = await response.json();
   if (!response.ok || !result.ok) throw new Error("Telegram " + method + " returned HTTP " + response.status);
   return result.result;
+}
+
+export function typingActionPayload(event) {
+  if (!event?.chatId || event.guestQueryId) return null;
+  const payload = { chat_id: event.chatId, action: "typing" };
+  const threadId = Number(event.messageThreadId);
+  if (Number.isSafeInteger(threadId) && threadId > 0) payload.message_thread_id = threadId;
+  if (event.businessConnectionId) payload.business_connection_id = event.businessConnectionId;
+  return payload;
+}
+
+async function startTypingIndicator(event, env) {
+  const payload = typingActionPayload(event);
+  if (!payload || !env.TELEGRAM_BOT_TOKEN) return () => {};
+  let stopped = false;
+  let timer = null;
+  let failureLogged = false;
+  const send = async () => {
+    try {
+      await telegramApi(env, "sendChatAction", payload, 3_000);
+      failureLogged = false;
+    } catch (error) {
+      if (!failureLogged) {
+        console.warn(JSON.stringify({
+          event: "typing_action_failed",
+          update_type: event.updateType,
+          error_type: error?.name || "Error"
+        }));
+        failureLogged = true;
+      }
+    }
+  };
+  await send();
+  const schedule = () => {
+    if (stopped) return;
+    timer = setTimeout(() => {
+      void send();
+      schedule();
+    }, 4_000);
+  };
+  schedule();
+  return () => {
+    stopped = true;
+    if (timer !== null) clearTimeout(timer);
+  };
 }
 
 async function downloadTelegramFile(fileId, env, limit) {
@@ -636,8 +682,8 @@ export async function analyzeTelegramVideo(event, env) {
     if (event.media.thumbnailFileId) {
       return {
         parts: [await imagePartFromFile(event.media.thumbnailFileId, "image/jpeg", env)],
-        transcript: "", frameCount: 1, audioAvailable: false,
-        note: "Доступен только миниатюрный кадр видео; полный видеоряд не декодирован."
+        transcript: "", frameCount: 0, audioAvailable: false,
+        note: "Доступна только миниатюра Telegram; полный видеоряд не декодирован."
       };
     }
     return { parts: [], transcript: "", frameCount: 0, audioAvailable: false,
@@ -662,21 +708,38 @@ export async function analyzeTelegramVideo(event, env) {
         : "Видео не удалось скачать для анализа в пределах лимита Telegram Bot API."
     };
   }
-  const times = selectVideoFrameTimes(event.media.duration);
   const parts = [];
-  for (const time of times) {
-    try {
-      const result = await env.MEDIA.input(new Response(bytes).body)
-        .transform({ width: 1280 })
-        .output({ mode: "frame", time: String(time) + "s", format: "jpg" })
-        .response();
-      if (!result.ok) throw new Error("Media frame extraction returned HTTP " + result.status);
-      const frame = await result.arrayBuffer();
-      if (frame.byteLength && frame.byteLength <= MAX_IMAGE_BYTES) {
-        parts.push({ type: "image_url", image_url: { url: "data:image/jpeg;base64," + toBase64(frame) } });
+  let extractedFrameCount = 0;
+  const duration = Number(event.media.duration) || MAX_VIDEO_AUDIO_SECONDS;
+  const sheetDuration = Math.max(1, Math.min(MAX_VIDEO_AUDIO_SECONDS, Math.ceil(duration)));
+  try {
+    const result = await env.MEDIA.input(new Response(bytes).body)
+      .transform({ width: 640 })
+      .output({ mode: "spritesheet", time: "0s", duration: String(sheetDuration) + "s", imageCount: MAX_VIDEO_SPRITESHEET_FRAMES })
+      .response();
+    if (!result.ok) throw new Error("Media spritesheet extraction returned HTTP " + result.status);
+    const sheet = await result.arrayBuffer();
+    if (!sheet.byteLength || sheet.byteLength > MAX_IMAGE_BYTES) throw new Error("Video spritesheet is empty or too large");
+    parts.push({ type: "image_url", image_url: { url: "data:image/jpeg;base64," + toBase64(sheet) } });
+    extractedFrameCount = MAX_VIDEO_SPRITESHEET_FRAMES;
+  } catch (error) {
+    console.warn(JSON.stringify({ event: "video_spritesheet_extraction_failed", error_type: error?.name || "Error" }));
+    const times = selectVideoFrameTimes(event.media.duration);
+    for (const time of times) {
+      try {
+        const result = await env.MEDIA.input(new Response(bytes).body)
+          .transform({ width: 1280 })
+          .output({ mode: "frame", time: String(time) + "s", format: "jpg" })
+          .response();
+        if (!result.ok) throw new Error("Media frame extraction returned HTTP " + result.status);
+        const frame = await result.arrayBuffer();
+        if (frame.byteLength && frame.byteLength <= MAX_IMAGE_BYTES) {
+          parts.push({ type: "image_url", image_url: { url: "data:image/jpeg;base64," + toBase64(frame) } });
+          extractedFrameCount++;
+        }
+      } catch (frameError) {
+        console.warn(JSON.stringify({ event: "video_frame_extraction_failed", frame_time_seconds: time, error_type: frameError?.name || "Error" }));
       }
-    } catch (error) {
-      console.warn(JSON.stringify({ event: "video_frame_extraction_failed", frame_time_seconds: time, error_type: error?.name || "Error" }));
     }
   }
 
@@ -698,7 +761,6 @@ export async function analyzeTelegramVideo(event, env) {
     console.warn(JSON.stringify({ event: "video_audio_transcription_failed", error_type: error?.name || "Error" }));
   }
 
-  const extractedFrameCount = parts.length;
   let usedThumbnailFallback = false;
   if (!parts.length && event.media.thumbnailFileId) {
     try {
@@ -711,9 +773,11 @@ export async function analyzeTelegramVideo(event, env) {
 
   return {
     parts, transcript, frameCount: extractedFrameCount, audioAvailable,
-    note: extractedFrameCount ? "Из видеозаписи извлечены репрезентативные кадры для визуального анализа."
-      : usedThumbnailFallback ? "Кадры не удалось извлечь; использована только миниатюра Telegram."
-        : "Не удалось извлечь кадры видео; не делай выводов о невидимом содержании."
+    note: extractedFrameCount === MAX_VIDEO_SPRITESHEET_FRAMES
+      ? "Из видео создана раскадровка из девяти кадров в хронологическом порядке, слева направо и сверху вниз."
+      : extractedFrameCount ? "Из видео извлечены отдельные кадры для визуального анализа."
+        : usedThumbnailFallback ? "Кадры не удалось извлечь; использована только миниатюра Telegram."
+          : "Не удалось извлечь кадры видео; не делай выводов о невидимом содержании."
   };
 }
 
@@ -1182,6 +1246,8 @@ async function processMessageEvent(event, env) {
     return;
   }
 
+  const stopTyping = await startTypingIndicator(event, env);
+  try {
   let transcript = "";
   let language = null;
   let translatedAudio = false;
@@ -1321,6 +1387,7 @@ async function processMessageEvent(event, env) {
     "INSERT OR IGNORE INTO outbox (command_id, chat_id, reply_to_message_id, status, response_text, created_at, updated_at) VALUES (?, ?, ?, 'sending', ?, ?, ?)"
   ).bind(commandId, event.chatId, replyToMessageId, reply.slice(0, 4096), now, now).run();
 
+  stopTyping();
   try {
     let sent;
     let deliveredAs = "text";
@@ -1377,6 +1444,9 @@ async function processMessageEvent(event, env) {
       "UPDATE inbox SET status = 'delivery_unknown', error_code = ? WHERE update_id = ?"
     ).bind(error?.name || "delivery_error", event.updateId).run();
     throw error;
+  }
+  } finally {
+    stopTyping();
   }
 }
 
