@@ -491,6 +491,9 @@ test("uses Layla's persona and injects only relevant long-term facts", () => {
   });
   assert.match(SYSTEM_PROMPT, /Layla/);
   assert.match(SYSTEM_PROMPT, /цундере/iu);
+  assert.match(SYSTEM_PROMPT, /базовый режим — живая дерзость/iu);
+  assert.match(SYSTEM_PROMPT, /шуточные оскорбления сами по себе не означают враждебность/iu);
+  assert.match(SYSTEM_PROMPT, /не отвечай на безобидную шутку шаблонным отказом/iu);
   assert.match(SYSTEM_PROMPT, /женские грамматические формы/iu);
   assert.match(SYSTEM_PROMPT, /не заканчивай каждый ответ вопросом/iu);
   assert.match(SYSTEM_PROMPT, /короткие сообщения обычно заслуживают короткого ответа/iu);
