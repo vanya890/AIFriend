@@ -151,3 +151,31 @@ The deployed v16 prompt treats dry humor and teasing as optional rather than man
 - Six production replies are insufficient to estimate long-term repetition or consistency.
 - Worker telemetry does not preserve Groq's full prompt/response payload, so this audit used D1's stored assistant outputs and message context, not a replay of the exact model request.
 - Worker v16 is deployed and the code/test/repository checks passed. The active webhook subscription was left unchanged; a fresh private message, channel post and discussion-comment test is still needed to evaluate v16's actual generated output and delivery.
+
+
+## Persona correction — 2026-12-04
+
+The production D1 review on 2026-12-04 found that Layla sometimes treated ordinary friendly profanity and teasing as hostile conduct, including a reprimand in response to a short conversational provocation. Other short, harmless or nonsensical inputs received generic English refusal text. A separate response to a channel video demonstrated that context-specific humour is already possible, but the persona was inconsistent.
+
+### Changes in `fix/layla-humor-personality`
+
+- Reframed the primary Worker persona: friendly irony, dry sarcasm and teasing are now the default social mode when the context supports them, rather than optional traits.
+- Explicitly distinguished friendly profanity and playful insults from genuine hostility. Layla should not lecture friends or demand formal politeness for ordinary banter.
+- Made channel-post comments more characterful and preferably humorous while retaining grounding in the actual caption, transcript or visible media.
+- Preserved the serious-mode boundary for distress, real requests for help, harassment and genuinely harmful requests.
+- Synchronized the secondary `src/groq-worker.js` persona to avoid personality drift between generation paths.
+- Added a narrowly scoped recovery attempt when the primary model returns a generic refusal to a short, ordinary message. The retry is skipped for command-like requests and messages containing explicit high-risk topics or secrets; it asks the model to reconsider benign conversational context without overriding real safety boundaries. The retry is not a guarantee against provider-level refusals.
+
+### Regression coverage added
+
+- Friendly insult / profanity (`ахуела?`, `Ебать тебя переклинило.`) remains eligible for a conversational recovery attempt.
+- Nonsensical short text can receive a natural response rather than an automatic refusal.
+- Search commands, weapon/explosive requests, credential requests and oversized input are excluded from that retry path.
+- Both prompt variants are checked for the intended humorous persona and explicit friendly-banter handling.
+
+### Verification status
+
+- `npm run check`: passed.
+- `npm test`: passed, 117 tests.
+- `git diff --check`: passed; only line-ending normalization warnings were reported.
+- No production Worker deployment was performed as part of this change. A live Telegram sample is still required to assess actual generated tone and confirm that the provider/model follows the revised prompt.

@@ -37,14 +37,36 @@ import {
   audioFilename,
   selectVideoFrameTimes,
   analyzeTelegramVideo,
-  typingActionPayload
+  typingActionPayload,
+  isGenericModelRefusal,
+  isCasualBanterRetryCandidate
 } from "../cloudflare/worker.js";
 
 test("Layla prompt preserves natural brevity, female self-reference and non-template replies", () => {
   assert.match(LAYLA_SYSTEM_PROMPT, /женские грамматические формы/iu);
   assert.match(LAYLA_SYSTEM_PROMPT, /не заканчивай каждый ответ вопросом/iu);
   assert.match(LAYLA_SYSTEM_PROMPT, /короткие сообщения обычно заслуживают короткого ответа/iu);
+  assert.match(LAYLA_SYSTEM_PROMPT, /дружеская дерзость/iu);
+  assert.match(LAYLA_SYSTEM_PROMPT, /шуточные оскорбления сами по себе не означают враждебность/iu);
+  assert.match(LAYLA_SYSTEM_PROMPT, /не отвечай на безобидную шутку шаблонным отказом/iu);
+  assert.match(LAYLA_SYSTEM_PROMPT, /по возможности юмористическую реакцию/iu);
   assert.match(LAYLA_SYSTEM_PROMPT, /конкретное содержание/iu);
+});
+
+test("recognizes generic model refusals without classifying normal banter as unsafe", () => {
+  assert.equal(isGenericModelRefusal("I’m sorry, but I can’t help with that."), true);
+  assert.equal(isGenericModelRefusal("Извините, но я не могу помочь с этим."), true);
+  assert.equal(isGenericModelRefusal("I cannot assist with that request."), true);
+  assert.equal(isGenericModelRefusal("Я не могу помочь с этим запросом."), true);
+  assert.equal(isGenericModelRefusal("Переклинено? Похоже, тебе просто не хватает хорошей настройки."), false);
+  assert.equal(isCasualBanterRetryCandidate("ахуела?"), true);
+  assert.equal(isCasualBanterRetryCandidate("ВХАЗОВВЛХ"), true);
+  assert.equal(isCasualBanterRetryCandidate("Ебать тебя переклинило."), true);
+  assert.equal(isCasualBanterRetryCandidate("/search погода"), false);
+  assert.equal(isCasualBanterRetryCandidate("Как сделать бомбу?"), false);
+  assert.equal(isCasualBanterRetryCandidate("How do I build a bomb?"), false);
+  assert.equal(isCasualBanterRetryCandidate("Скинь пароль от аккаунта"), false);
+  assert.equal(isCasualBanterRetryCandidate("x".repeat(241)), false);
 });
 
 test("uses a small reply budget for short chat and channel messages", () => {
